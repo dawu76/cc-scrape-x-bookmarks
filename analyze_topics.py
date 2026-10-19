@@ -29,7 +29,11 @@ import numpy as np
 UMAP_PARAMS = {"n_neighbors": 15, "n_components": 5, "min_dist": 0.0, "metric": "cosine", "random_state": 42}
 # BERTopic fits this on one document per topic, so min_df counts topics; anything
 # above 1 would drop the words that appear in only one topic, its most distinctive ones.
-VECTORIZER_PARAMS = {"stop_words": "english", "min_df": 1, "ngram_range": (1, 2)}
+VECTORIZER_PARAMS = {"min_df": 1, "ngram_range": (1, 2)}
+# Added to scikit-learn's English list: apostrophe-less contractions and filler
+# that showed up as top terms in several topics (2026-10-18)
+EXTRA_STOP_WORDS = ["dont", "im", "ive", "youre", "thats", "doesnt", "didnt", "isnt", "cant", "wont",
+                    "just", "like", "think", "really", "amp", "https"]
 # An outlier joins its nearest topic if it is at least as similar to the topic's
 # centroid as this percentile of the topic members are to theirs
 REASSIGN_PERCENTILE = 10
@@ -79,23 +83,34 @@ def reassign_outliers(embeddings, topics, percentile: float = REASSIGN_PERCENTIL
     return result.tolist()
 
 
+def clear_reassigned_probabilities(probs, before, after) -> list:
+    """HDBSCAN's probability means nothing for an outlier that reassign_outliers
+    moved into a topic, so those get None (NULL in topics.db)."""
+    return [None if b == -1 and a != -1 else p for p, b, a in zip(probs, before, after)]
+
+
+def vectorizer():
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
+
+    return CountVectorizer(stop_words=sorted(ENGLISH_STOP_WORDS.union(EXTRA_STOP_WORDS)), **VECTORIZER_PARAMS)
+
+
 def fit_topics(docs, embeddings, min_topic_size: int):
     """Returns per-bookmark topics and probabilities, plus label, terms and
     representative doc indexes for each topic."""
     from bertopic import BERTopic
     from hdbscan import HDBSCAN
-    from sklearn.feature_extraction.text import CountVectorizer
     from umap import UMAP
 
     model = BERTopic(
         umap_model=UMAP(**UMAP_PARAMS),
         hdbscan_model=HDBSCAN(min_cluster_size=min_topic_size, metric="euclidean",
                               cluster_selection_method="leaf", prediction_data=True),
-        vectorizer_model=CountVectorizer(**VECTORIZER_PARAMS),
+        vectorizer_model=vectorizer(),
     )
-    topics, probs = model.fit_transform(docs, embeddings)
-    topics = reassign_outliers(embeddings, topics)
-    model.update_topics(docs, topics=topics, vectorizer_model=CountVectorizer(**VECTORIZER_PARAMS))
+    hdbscan_topics, probs = model.fit_transform(docs, embeddings)
+    topics = reassign_outliers(embeddings, hdbscan_topics)
+    model.update_topics(docs, topics=topics, vectorizer_model=vectorizer())
 
     # BERTopic returns representative docs as text; map them back to positions
     first_index = {}
@@ -113,6 +128,7 @@ def fit_topics(docs, embeddings, min_topic_size: int):
                                        if d in first_index],
         }
     probabilities = [float(p) for p in probs] if probs is not None else [0.0] * len(docs)
+    probabilities = clear_reassigned_probabilities(probabilities, hdbscan_topics, topics)
     return [int(t) for t in topics], probabilities, info
 
 
@@ -175,6 +191,7 @@ def main() -> None:
         "hdbscan_selection": "leaf",
         "reassign_percentile": REASSIGN_PERCENTILE,
         "vectorizer": json.dumps(VECTORIZER_PARAMS),
+        "extra_stop_words": json.dumps(EXTRA_STOP_WORDS),
         "n_docs": len(ids),
         "outlier_share": f"{outlier_share:.3f}",
         "built_at": datetime.now(timezone.utc).isoformat(),

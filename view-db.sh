@@ -2,6 +2,8 @@
 # Browse the search databases in Datasette: full-text search, facets and SQL.
 # Port 8081, so it can run next to view-bookmarks.sh on 8080.
 set -euo pipefail
+# Paths below are relative to the repo, wherever this is run from
+cd "$(dirname "$0")"
 
 PORT=8081
 if lsof -i :$PORT >/dev/null 2>&1; then

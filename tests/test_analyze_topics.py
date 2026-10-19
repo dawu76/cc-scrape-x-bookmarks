@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyze_topics import load_inputs, reassign_outliers, write_results  # noqa: E402
+from analyze_topics import clear_reassigned_probabilities, load_inputs, reassign_outliers, write_results  # noqa: E402
 
 BIG_ID = "2111615777241530540"
 
@@ -82,3 +82,9 @@ def test_reassign_outliers_only_moves_close_outliers():
 def test_reassign_outliers_without_topics_changes_nothing():
     embeddings = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
     assert reassign_outliers(embeddings, [-1, -1]) == [-1, -1]
+
+
+def test_reassigned_outliers_get_no_probability():
+    before = [0, -1, -1, 1]
+    after = [0, 0, -1, 1]
+    assert clear_reassigned_probabilities([0.9, 0.0, 0.0, 0.7], before, after) == [0.9, None, 0.0, 0.7]

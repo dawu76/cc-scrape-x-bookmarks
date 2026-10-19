@@ -58,6 +58,11 @@ export function extractTickers(text: string): string[] {
   return [...found];
 }
 
+// X escapes only these three in tweet text. &amp; goes last so "&amp;lt;" stays "&lt;".
+export function decodeEntities(text: string): string {
+  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
 export function buildDatabase(inputPath: string, dbPath: string, mediaDir: string) {
   if (!existsSync(inputPath)) throw new Error(`Input file not found: ${inputPath}`);
   const data = JSON.parse(readFileSync(inputPath, 'utf8'));
@@ -100,7 +105,7 @@ export function buildDatabase(inputPath: string, dbPath: string, mediaDir: strin
           $username: b.username ?? '',
           $display_name: b.displayName ?? null,
           $is_verified: b.isVerified ? 1 : 0,
-          $text: b.text ?? '',
+          $text: decodeEntities(b.text ?? ''),
           $created_at: b.timestamp ?? '',
           $captured_at: b.capturedAt ?? null,
           $replies: b.metrics?.replies ?? 0,
@@ -112,7 +117,7 @@ export function buildDatabase(inputPath: string, dbPath: string, mediaDir: strin
           $is_quote: b.isQuoteTweet ? 1 : 0,
           $quoted_id: quote?.id != null ? String(quote.id) : null,
           $quoted_username: quote?.username ?? null,
-          $quoted_text: quote?.text ?? null,
+          $quoted_text: quote?.text != null ? decodeEntities(quote.text) : null,
           $quoted_unavailable: quote?.unavailable ? 1 : 0,
           $photo_count: media.filter(m => m.type === 'photo').length,
           $video_count: media.filter(m => m.type === 'video' || m.type === 'animated_gif').length

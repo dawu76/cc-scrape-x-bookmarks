@@ -170,6 +170,14 @@ test("a failing reranker reports its last error line", () => {
   expect(result.stderr).toContain("Reranking failed: boom");
 });
 
+test("a missing RERANK_BIN is named in the error", () => {
+  const { paths } = setup();
+  const result = run(["nvidia", "--rerank", ...paths], { RERANK_BIN: "/nonexistent-rerank" });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("/nonexistent-rerank could not be run");
+  expect(result.stderr).not.toContain("uv");
+});
+
 test("--topic filters to one topic", () => {
   const { dir, dbPath, embeddingsDb } = setup();
   const topicsDb = createTopicsDb(join(dir, "topics.db"), FIXTURE_ASSIGNMENTS, FIXTURE_TOPICS);

@@ -90,6 +90,17 @@ test("indexes quoted text with stemming", () => {
   expect(rows[0].n).toBe(1);
 });
 
+test("decodes the HTML entities X escapes in tweet text", () => {
+  const { input, db, media } = setup([bookmark("1", "2026-01-01T00:00:00.000Z", {
+    text: "AT&amp;T &lt;3 $T &gt; &amp;lt;",
+    isQuoteTweet: true, quotedTweet: { id: "9", username: "q", text: "Q&amp;A" }
+  })]);
+  buildDatabase(input, db, media);
+  expect(query(db, "SELECT text, quoted_text FROM bookmarks")).toEqual([
+    { text: "AT&T <3 $T > &lt;", quoted_text: "Q&A" }
+  ]);
+});
+
 test("tickers table holds one row per bookmark and ticker", () => {
   const { input, db, media } = setup([bookmark("1", "2026-10-01T00:00:00.000Z", {
     text: "buying $AMD", quotedTweet: { id: "9", text: "$amd earnings" }

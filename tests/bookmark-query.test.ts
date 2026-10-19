@@ -39,6 +39,17 @@ describe("toFtsQuery", () => {
   test("rejects an empty query", () => {
     expect(() => toFtsQuery("  ")).toThrow();
   });
+  test("excludes a phrase", () => {
+    expect(toFtsQuery('nvidia -"capex keeps"')).toBe('"nvidia" NOT "capex keeps"');
+  });
+  test("excludes a prefix", () => {
+    expect(toFtsQuery("nvidia -crypt*")).toBe('"nvidia" NOT "crypt"*');
+  });
+  test("phrase and prefix exclusions filter search results", () => {
+    const db = openFixture();
+    expect(ids(keywordSearch(db, 'nvidia -"capex keeps"', {}, 10))).toEqual(["2"]);
+    expect(ids(keywordSearch(db, "nvidia -crypt*", {}, 10))).toEqual(["1"]);
+  });
 });
 
 describe("keywordSearch", () => {
@@ -159,6 +170,18 @@ describe("semantic", () => {
     const padded = new Uint8Array(bytes.length + 1);
     padded.set(bytes, 1);
     expect([...decodeVector(padded.subarray(1))]).toEqual([0.5, -1, 2]);
+  });
+
+  test("similarToBookmark names an unknown bookmark ID", () => {
+    expect(() => similarToBookmark(openWithEmbeddings(), "999", {}, 5)).toThrow("Bookmark 999 not found");
+  });
+
+  test("an embeddings db without llm's tables names the fix", () => {
+    const { dir, dbPath } = buildFixture();
+    const empty = join(dir, "empty.db");
+    new Database(empty).close();
+    const db = openDatabases({ db: dbPath, embeddingsDb: empty });
+    expect(() => embeddingStatus(db)).toThrow("No embeddings found. Run ./embed-bookmarks.sh");
   });
 
   test("cosineSimilarity rejects vectors of different lengths", () => {

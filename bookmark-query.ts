@@ -38,20 +38,24 @@ function toResult(row: any, score: number): Result {
 }
 
 const quote = (term: string) => `"${term.replace(/"/g, '""')}"`;
+// word* becomes a prefix search
+const term = (text: string) => text.endsWith('*') && text.length > 1 ? `${quote(text.slice(0, -1))}*` : quote(text);
 
 // Turns what a person types into an FTS5 query that can't raise a syntax error.
 // Every term is quoted, so punctuation like AT&T or it's is safe. Excluded
 // terms go last because FTS5's NOT needs a term on its left.
 export function toFtsQuery(input: string): string {
-  const tokens: { text: string; phrase: boolean }[] = [];
+  const tokens: { text: string; phrase: boolean; excluded?: boolean }[] = [];
   let i = 0;
   while (i < input.length) {
     if (/\s/.test(input[i])) { i++; continue; }
-    if (input[i] === '"') {
-      const end = input.indexOf('"', i + 1);
+    const excludedPhrase = input.startsWith('-"', i);
+    if (input[i] === '"' || excludedPhrase) {
+      const start = excludedPhrase ? i + 2 : i + 1;
+      const end = input.indexOf('"', start);
       const stop = end === -1 ? input.length : end;
-      const text = input.slice(i + 1, stop).trim();
-      if (text) tokens.push({ text, phrase: true });
+      const text = input.slice(start, stop).trim();
+      if (text) tokens.push({ text, phrase: true, excluded: excludedPhrase });
       i = stop + 1;
       continue;
     }
@@ -65,13 +69,12 @@ export function toFtsQuery(input: string): string {
   const excluded: string[] = [];
   tokens.forEach((token, index) => {
     const { text } = token;
-    if (token.phrase) { parts.push(quote(text)); return; }
+    if (token.phrase) { (token.excluded ? excluded : parts).push(quote(text)); return; }
     const isOperator = text === 'AND' || text === 'OR' || text === 'NOT';
     const lastIsTerm = parts.length > 0 && !/^(AND|OR|NOT)$/.test(parts[parts.length - 1]);
     if (isOperator && lastIsTerm && index < tokens.length - 1) { parts.push(text); return; }
-    if (text.startsWith('-') && text.length > 1) { excluded.push(quote(text.slice(1))); return; }
-    if (text.endsWith('*') && text.length > 1) { parts.push(`${quote(text.slice(0, -1))}*`); return; }
-    parts.push(quote(text));
+    if (text.startsWith('-') && text.length > 1) { excluded.push(term(text.slice(1))); return; }
+    parts.push(term(text));
   });
 
   // Drop an operator left dangling at the end, e.g. "nvidia OR -crypto"
@@ -83,7 +86,7 @@ export function toFtsQuery(input: string): string {
   }
   // NOT binds tighter than OR, so group the rest or an exclusion only covers the last OR branch
   const included = excluded.length > 0 && parts.length > 1 ? `(${parts.join(' ')})` : parts.join(' ');
-  return [included, ...excluded.map(term => `NOT ${term}`)].join(' ');
+  return [included, ...excluded.map(e => `NOT ${e}`)].join(' ');
 }
 
 export function filterSql(f: Filters): { where: string; params: Params } {
@@ -181,6 +184,9 @@ export function isAttached(db: Database, name: string): boolean {
 
 function collection(db: Database): { id: number; model: string } {
   if (!isAttached(db, 'emb')) throw new Error(NO_EMBEDDINGS);
+  // A file that llm never wrote to has no tables
+  const tables = db.query("SELECT count(*) AS n FROM emb.sqlite_master WHERE name IN ('collections', 'embeddings')").get() as any;
+  if (tables.n < 2) throw new Error(NO_EMBEDDINGS);
   const row = db.query('SELECT id, model FROM emb.collections WHERE name = ?').get(COLLECTION) as any;
   if (!row) throw new Error(NO_EMBEDDINGS);
   return row;
@@ -237,7 +243,10 @@ export function similarToBookmark(db: Database, id: string, f: Filters, limit: n
   const { id: collectionId } = collection(db);
   const row = db.query('SELECT embedding FROM emb.embeddings WHERE collection_id = ? AND id = ?')
     .get(collectionId, id) as any;
-  if (!row) throw new Error(`Bookmark ${id} has no embedding. Run ./embed-bookmarks.sh`);
+  if (!row) {
+    if (!db.query('SELECT 1 FROM bookmarks WHERE id = ?').get(id)) throw new Error(`Bookmark ${id} not found`);
+    throw new Error(`Bookmark ${id} has no embedding. Run ./embed-bookmarks.sh`);
+  }
   return nearest(db, decodeVector(row.embedding), f, limit, id);
 }
 

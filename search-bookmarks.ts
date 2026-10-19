@@ -49,7 +49,9 @@ export function rerankResults(query: string, results: Result[], limit: number): 
   try {
     proc = Bun.spawnSync(cmd, { stdin: new TextEncoder().encode(JSON.stringify({ query, candidates })) });
   } catch {
-    throw new Error('uv is not installed. See https://docs.astral.sh/uv/');
+    throw new Error(process.env.RERANK_BIN
+      ? `${process.env.RERANK_BIN} could not be run`
+      : 'uv is not installed. See https://docs.astral.sh/uv/');
   }
   if (proc.exitCode !== 0) {
     const lines = proc.stderr.toString().trim().split('\n').filter(Boolean);

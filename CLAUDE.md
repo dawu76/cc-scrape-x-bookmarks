@@ -361,7 +361,7 @@ use the search database from Step 10. **Never read
 `data/x-bookmarks-latest.json` to answer a question.**
 
 ```bash
-# Keyword search with filters. Terms are ANDed; -word excludes, "a phrase", word*
+# Keyword search with filters. Terms are ANDed; "a phrase", word*; -word, -"a phrase" and -word* exclude
 bun search-bookmarks.ts "capex -crypto" --since 2026-01-01 --min-likes 500 --limit 50 --json
 
 # Search by meaning (embeds the query with llm)
