@@ -106,6 +106,9 @@ export function filterSql(f: Filters): { where: string; params: Params } {
   if (f.media === 'video') conditions.push('b.video_count > 0');
   if (f.media === 'any') conditions.push('b.photo_count + b.video_count > 0');
   if (f.quotesOnly) conditions.push('b.is_quote = 1');
+  if (f.topic != null) {
+    add('b.id IN (SELECT bookmark_id FROM topics.bookmark_topics WHERE topic_id = $topic)', 'topic', f.topic);
+  }
 
   return { where: conditions.length > 0 ? conditions.join(' AND ') : '1=1', params };
 }
@@ -118,7 +121,15 @@ export function rankScore(relevance: number, likes: number, ageDays: number): nu
 
 const DAY_MS = 86_400_000;
 
+const NO_TOPICS = 'No topics found. Run: uv run analyze_topics.py';
+
+// Filters that read an attached database need it to be there
+function checkFilters(db: Database, f: Filters) {
+  if (f.topic != null && !isAttached(db, 'topics')) throw new Error(NO_TOPICS);
+}
+
 export function keywordSearch(db: Database, query: string, f: Filters, limit: number): Result[] {
+  checkFilters(db, f);
   const { where, params } = filterSql(f);
   const rows = db.query(`
     SELECT ${COLUMNS}, bm25(bookmarks_fts, ${BM25_WEIGHTS.join(', ')}) AS bm25
@@ -136,6 +147,7 @@ export function keywordSearch(db: Database, query: string, f: Filters, limit: nu
 }
 
 export function listBookmarks(db: Database, f: Filters, limit: number): Result[] {
+  checkFilters(db, f);
   const { where, params } = filterSql(f);
   const rows = db.query(`SELECT ${COLUMNS} FROM bookmarks b WHERE ${where}
     ORDER BY b.created_at DESC LIMIT $limit`).all({ ...params, $limit: limit }) as any[];
@@ -198,6 +210,7 @@ export function embeddingStatus(db: Database): { model: string; embedded: number
 // Exact search: scores every filtered bookmark. At 35k vectors this takes tens of ms.
 function nearest(db: Database, queryVec: Float32Array, f: Filters, limit: number, excludeId?: string): Result[] {
   const { id } = collection(db);
+  checkFilters(db, f);
   const { where, params } = filterSql(f);
   const rows = db.query(`SELECT ${COLUMNS}, e.embedding
     FROM bookmarks b JOIN emb.embeddings e ON e.id = b.id AND e.collection_id = $collection
@@ -245,4 +258,12 @@ export const QUERY_PREFIXES: Record<string, string> = {
 
 export function queryText(model: string, text: string): string {
   return (QUERY_PREFIXES[model] ?? '') + text;
+}
+
+// Largest topics first; -1 (bookmarks that fit no topic) last
+export function listTopics(db: Database): { topicId: number; label: string; size: number; terms: string[] }[] {
+  if (!isAttached(db, 'topics')) throw new Error(NO_TOPICS);
+  const rows = db.query(`SELECT topic_id, label, size, terms FROM topics.topics
+    ORDER BY topic_id = -1, size DESC, topic_id`).all() as any[];
+  return rows.map(r => ({ topicId: r.topic_id, label: r.label, size: r.size, terms: JSON.parse(r.terms) }));
 }

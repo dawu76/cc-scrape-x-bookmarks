@@ -7,3 +7,6 @@ injection-script.js
 
 # Ignore playwright MCP output directory (contains all downloaded bookmark files)
 .playwright-mcp/
+
+# Python bytecode from the topic and rerank scripts
+__pycache__/

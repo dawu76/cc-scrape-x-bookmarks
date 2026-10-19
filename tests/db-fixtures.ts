@@ -73,3 +73,29 @@ export const FIXTURE_MODEL = "sentence-transformers/BAAI/bge-small-en-v1.5";
 export const FIXTURE_VECTORS: Record<string, number[]> = {
   "1": [1, 0, 0], "2": [0.9, 0.1, 0], "3": [0, 1, 0], "5": [0, 0, 1]
 };
+
+// Writes a topics.db in analyze_topics.py's layout. assignments maps bookmark ID to topic.
+export function createTopicsDb(path: string, assignments: Record<string, number>,
+                               topics: { id: number; label: string; terms: string[] }[]) {
+  const db = new Database(path);
+  db.run(`CREATE TABLE topics (topic_id INTEGER PRIMARY KEY, label TEXT NOT NULL, size INTEGER NOT NULL,
+    terms TEXT NOT NULL, representative_ids TEXT NOT NULL)`);
+  db.run("CREATE TABLE bookmark_topics (bookmark_id TEXT PRIMARY KEY, topic_id INTEGER NOT NULL, probability REAL)");
+  for (const [id, topic] of Object.entries(assignments)) {
+    db.run("INSERT INTO bookmark_topics VALUES (?, ?, 1.0)", [id, topic]);
+  }
+  for (const t of topics) {
+    const size = Object.values(assignments).filter(a => a === t.id).length;
+    db.run("INSERT INTO topics VALUES (?, ?, ?, ?, '[]')", [t.id, t.label, size, JSON.stringify(t.terms)]);
+  }
+  db.close();
+  return path;
+}
+
+export const FIXTURE_TOPICS = [
+  { id: -1, label: "outliers", terms: [] },
+  { id: 0, label: "0_nvidia_capex", terms: ["nvidia", "capex"] },
+  { id: 3, label: "3_rate_cuts", terms: ["rate", "cuts"] }
+];
+// Topic 0 is the largest, then outliers, then topic 3
+export const FIXTURE_ASSIGNMENTS: Record<string, number> = { "1": 0, "2": 0, "3": -1, "4": 3, "5": -1 };

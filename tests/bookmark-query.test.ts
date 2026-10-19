@@ -4,9 +4,9 @@ import { join } from "path";
 import { buildFixture, createEmbeddingsDb } from "./db-fixtures.ts";
 import {
   toFtsQuery, rankScore, keywordSearch, listBookmarks, openDatabases, decodeVector, cosineSimilarity,
-  embeddingStatus, semanticSearch, similarToBookmark, hybridSearch
+  embeddingStatus, semanticSearch, similarToBookmark, hybridSearch, listTopics
 } from "../bookmark-query.ts";
-import { FIXTURE_MODEL, FIXTURE_VECTORS } from "./db-fixtures.ts";
+import { FIXTURE_MODEL, FIXTURE_VECTORS, FIXTURE_TOPICS, FIXTURE_ASSIGNMENTS, createTopicsDb } from "./db-fixtures.ts";
 
 function openFixture() {
   return new Database(buildFixture().dbPath, { readonly: true });
@@ -181,5 +181,31 @@ describe("semantic", () => {
   test("semantic search without embeddings names the fix", () => {
     const db = openDatabases({ db: buildFixture().dbPath });
     expect(() => semanticSearch(db, vec([1, 0, 0]), {}, 10)).toThrow("./embed-bookmarks.sh");
+  });
+});
+
+describe("topics", () => {
+  function openWithTopics() {
+    const { dir, dbPath } = buildFixture();
+    const topicsDb = createTopicsDb(join(dir, "topics.db"), FIXTURE_ASSIGNMENTS, FIXTURE_TOPICS);
+    return openDatabases({ db: dbPath, topicsDb });
+  }
+
+  test("topic filter keeps only that topic's bookmarks", () => {
+    expect(ids(keywordSearch(openWithTopics(), "rate", { topic: 3 }, 10))).toEqual(["4"]);
+    expect(ids(listBookmarks(openWithTopics(), { topic: 0 }, 10))).toEqual(["1", "2"]);
+  });
+
+  test("listTopics orders by size with outliers last", () => {
+    expect(listTopics(openWithTopics())).toEqual([
+      { topicId: 0, label: "0_nvidia_capex", size: 2, terms: ["nvidia", "capex"] },
+      { topicId: 3, label: "3_rate_cuts", size: 1, terms: ["rate", "cuts"] },
+      { topicId: -1, label: "outliers", size: 2, terms: [] }
+    ]);
+  });
+
+  test("topic filter without topics.db names the fix", () => {
+    const db = openDatabases({ db: buildFixture().dbPath });
+    expect(() => listBookmarks(db, { topic: 3 }, 10)).toThrow("uv run analyze_topics.py");
   });
 });

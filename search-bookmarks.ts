@@ -7,14 +7,16 @@ import { join } from 'path';
 import { parseArgs } from 'util';
 import {
   type Filters, type Result, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
-  openDatabases, queryText, semanticSearch, similarToBookmark
+  listTopics, openDatabases, queryText, semanticSearch, similarToBookmark
 } from './bookmark-query.ts';
 
 const USAGE = `Usage: bun search-bookmarks.ts [query] [--semantic | --hybrid | --like <id>]
   [--from user] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
   [--saved-since YYYY-MM-DD] [--saved-until YYYY-MM-DD]
   [--min-likes N] [--min-views N] [--ticker T] [--media photo|video|any]
-  [--quotes] [--rerank] [--limit 20] [--json]
+  [--quotes] [--topic N] [--rerank] [--limit 20] [--json]
+  bun search-bookmarks.ts --list-topics
+Write negative numbers with =, e.g. --topic=-1 for bookmarks that fit no topic.
   [--db ./data/bookmarks.db] [--embeddings-db ./data/embeddings.db] [--topics-db ./data/topics.db]`;
 
 const LLM_INSTALL = 'llm is not installed. Run: uv tool install llm --with llm-sentence-transformers';
@@ -88,7 +90,7 @@ function main() {
       'saved-since': { type: 'string' }, 'saved-until': { type: 'string' },
       'min-likes': { type: 'string' }, 'min-views': { type: 'string' },
       ticker: { type: 'string' }, media: { type: 'string' }, quotes: { type: 'boolean' },
-      rerank: { type: 'boolean' },
+      rerank: { type: 'boolean' }, topic: { type: 'string' }, 'list-topics': { type: 'boolean' },
       limit: { type: 'string', default: '20' }, json: { type: 'boolean' },
       db: { type: 'string', default: './data/bookmarks.db' },
       'embeddings-db': { type: 'string', default: './data/embeddings.db' },
@@ -113,9 +115,15 @@ function main() {
     from: o.from, since: o.since, until: o.until,
     savedSince: o['saved-since'], savedUntil: o['saved-until'],
     minLikes: toNumber(o['min-likes'], '--min-likes'), minViews: toNumber(o['min-views'], '--min-views'),
-    ticker: o.ticker, media: o.media as Filters['media'], quotesOnly: o.quotes
+    ticker: o.ticker, media: o.media as Filters['media'], quotesOnly: o.quotes,
+    topic: toNumber(o.topic, '--topic')
   };
   const db = openDatabases({ db: o.db!, embeddingsDb: o['embeddings-db'], topicsDb: o['topics-db'] });
+
+  if (o['list-topics']) {
+    for (const t of listTopics(db)) console.log(`${t.topicId}  ${t.size}  ${t.terms.join(', ')}`.trimEnd());
+    return;
+  }
 
   let results: Result[];
   if (o.like || o.semantic || o.hybrid) {

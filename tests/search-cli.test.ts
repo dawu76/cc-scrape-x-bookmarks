@@ -2,7 +2,9 @@ import { test, expect } from "bun:test";
 import { chmodSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { queryText } from "../bookmark-query.ts";
-import { buildFixture, createEmbeddingsDb, FIXTURE_MODEL, FIXTURE_VECTORS } from "./db-fixtures.ts";
+import {
+  buildFixture, createEmbeddingsDb, createTopicsDb, FIXTURE_ASSIGNMENTS, FIXTURE_MODEL, FIXTURE_TOPICS, FIXTURE_VECTORS
+} from "./db-fixtures.ts";
 
 // A fixture bookmarks.db plus embeddings.db, and a fake llm that records its
 // arguments and always returns [1,0,0]
@@ -166,4 +168,25 @@ test("a failing reranker reports its last error line", () => {
   const result = run(["nvidia", "--rerank", ...paths], { RERANK_BIN: bin });
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("Reranking failed: boom");
+});
+
+test("--topic filters to one topic", () => {
+  const { dir, dbPath, embeddingsDb } = setup();
+  const topicsDb = createTopicsDb(join(dir, "topics.db"), FIXTURE_ASSIGNMENTS, FIXTURE_TOPICS);
+  const result = run(["--topic", "0", "--json", "--db", dbPath, "--embeddings-db", embeddingsDb, "--topics-db", topicsDb]);
+  expect(jsonLines(result.stdout).map(r => r.id).sort()).toEqual(["1", "2"]);
+});
+
+test("--list-topics prints one line per topic", () => {
+  const { dir, dbPath } = setup();
+  const topicsDb = createTopicsDb(join(dir, "topics.db"), FIXTURE_ASSIGNMENTS, FIXTURE_TOPICS);
+  const result = run(["--list-topics", "--db", dbPath, "--topics-db", topicsDb]);
+  expect(result.stdout.trim().split("\n")).toEqual(["0  2  nvidia, capex", "3  1  rate, cuts", "-1  2"]);
+});
+
+test("--topic without a topics db names the fix", () => {
+  const { paths } = setup();
+  const result = run(["--topic", "3", ...paths]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("uv run analyze_topics.py");
 });
