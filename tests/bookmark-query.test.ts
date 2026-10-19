@@ -132,6 +132,18 @@ describe("rankScore", () => {
   test("more likes never scores lower when relevance and age are equal", () => {
     expect(rankScore(5, 1000, 30)).toBeGreaterThanOrEqual(rankScore(5, 10, 30));
   });
+  test("likes add a log-scaled boost", () => {
+    expect(rankScore(10, 0, 0)).toBe(10);
+    expect(rankScore(10, 1000, 0)).toBeCloseTo(10 * (1 + 0.1 * Math.log1p(1000)));
+  });
+  test("score halves every 365 days", () => {
+    expect(rankScore(10, 0, 365)).toBeCloseTo(5);
+    expect(rankScore(10, 0, 730)).toBeCloseTo(2.5);
+  });
+  test("unknown or future dates count as new", () => {
+    expect(rankScore(10, 0, NaN)).toBe(10);
+    expect(rankScore(10, 0, -5)).toBe(10);
+  });
 });
 
 describe("semantic", () => {

@@ -115,10 +115,15 @@ export function filterSql(f: Filters): { where: string; params: Params } {
   return { where: conditions.length > 0 ? conditions.join(' AND ') : '1=1', params };
 }
 
+const LIKES_WEIGHT = 0.1;
+const HALF_LIFE_DAYS = 365;
+
 // Orders keyword results. relevance is -bm25, so higher means a better text match.
+// Likes add a log-scaled boost (1,000 likes ≈ ×1.7), and the score halves every
+// HALF_LIFE_DAYS. A missing or future date counts as new.
 export function rankScore(relevance: number, likes: number, ageDays: number): number {
-  // TODO(owner): decide how much engagement and age should count against text relevance.
-  return relevance;
+  const age = Number.isFinite(ageDays) ? Math.max(0, ageDays) : 0;
+  return relevance * (1 + LIKES_WEIGHT * Math.log1p(Math.max(0, likes))) * Math.pow(0.5, age / HALF_LIFE_DAYS);
 }
 
 const DAY_MS = 86_400_000;
