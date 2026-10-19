@@ -119,3 +119,51 @@ test("a missing database names the fix", () => {
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("bun build-db.ts");
 });
+
+// A fake reranker that scores candidates in reverse input order and records how many it got
+function fakeReranker(dir: string) {
+  const bin = join(dir, "fake-rerank.ts");
+  const countFile = join(dir, "rerank-count.txt");
+  writeFileSync(bin, `#!/usr/bin/env bun
+const input = JSON.parse(await Bun.stdin.text());
+await Bun.write(${JSON.stringify(countFile)}, String(input.candidates.length));
+console.log(JSON.stringify(input.candidates.map((c, i) => ({ id: c.id, score: i })).reverse()));
+`);
+  chmodSync(bin, 0o755);
+  return { bin, countFile };
+}
+
+// FIXTURE matches for "nvidia OR fed": bookmarks 1, 2 and 4
+test("--rerank reorders by the reranker's scores", () => {
+  const { dir, paths } = setup();
+  const { bin } = fakeReranker(dir);
+  const plain = jsonLines(run(["nvidia OR fed", "--json", ...paths]).stdout).map(r => r.id);
+  const reranked = jsonLines(run(["nvidia OR fed", "--rerank", "--json", ...paths], { RERANK_BIN: bin }).stdout);
+  expect(reranked.map(r => r.id)).toEqual([...plain].reverse());
+  expect(reranked.map(r => r.score)).toEqual([2, 1, 0]);
+});
+
+test("--rerank sends a larger pool than the limit", () => {
+  const { dir, paths } = setup();
+  const { bin, countFile } = fakeReranker(dir);
+  const result = run(["nvidia OR fed", "--rerank", "--limit", "2", "--json", ...paths], { RERANK_BIN: bin });
+  expect(readFileSync(countFile, "utf8")).toBe("3");
+  expect(jsonLines(result.stdout).length).toBe(2);
+});
+
+test("--rerank without a query fails", () => {
+  const { paths } = setup();
+  const result = run(["--rerank", ...paths]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("needs a search query");
+});
+
+test("a failing reranker reports its last error line", () => {
+  const { dir, paths } = setup();
+  const bin = join(dir, "broken-rerank.sh");
+  writeFileSync(bin, "#!/bin/sh\necho 'boom' >&2\nexit 2\n");
+  chmodSync(bin, 0o755);
+  const result = run(["nvidia", "--rerank", ...paths], { RERANK_BIN: bin });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("Reranking failed: boom");
+});

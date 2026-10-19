@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Searches the bookmark databases: keyword (default), --semantic, --hybrid, or
-// --like <id>. With no query it lists bookmarks matching the filters, newest first.
+// --like <id>, optionally reranked with --rerank. With no query it lists bookmarks matching the filters, newest first.
 // Run `bun search-bookmarks.ts --help` for options.
 import { existsSync } from 'fs';
+import { join } from 'path';
 import { parseArgs } from 'util';
 import {
   type Filters, type Result, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
@@ -13,7 +14,7 @@ const USAGE = `Usage: bun search-bookmarks.ts [query] [--semantic | --hybrid | -
   [--from user] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
   [--saved-since YYYY-MM-DD] [--saved-until YYYY-MM-DD]
   [--min-likes N] [--min-views N] [--ticker T] [--media photo|video|any]
-  [--quotes] [--limit 20] [--json]
+  [--quotes] [--rerank] [--limit 20] [--json]
   [--db ./data/bookmarks.db] [--embeddings-db ./data/embeddings.db] [--topics-db ./data/topics.db]`;
 
 const LLM_INSTALL = 'llm is not installed. Run: uv tool install llm --with llm-sentence-transformers';
@@ -31,6 +32,33 @@ export function embedQuery(text: string, model: string): Float32Array {
     throw new Error(`llm embed failed: ${lines[lines.length - 1] ?? `exit code ${proc.exitCode}`}`);
   }
   return new Float32Array(JSON.parse(proc.stdout.toString()));
+}
+
+// --rerank rescores this many candidates, so it can promote results the base search ranked lower
+export const RERANK_POOL = 50;
+
+export function rerankResults(query: string, results: Result[], limit: number): Result[] {
+  if (results.length === 0) return [];
+  const cmd = process.env.RERANK_BIN
+    ? [process.env.RERANK_BIN]
+    : ['uv', 'run', '--quiet', join(import.meta.dir, 'rerank.py')];
+  const candidates = results.map(r => ({ id: r.id, text: r.quotedText ? `${r.text}\n\n${r.quotedText}` : r.text }));
+  let proc;
+  try {
+    proc = Bun.spawnSync(cmd, { stdin: new TextEncoder().encode(JSON.stringify({ query, candidates })) });
+  } catch {
+    throw new Error('uv is not installed. See https://docs.astral.sh/uv/');
+  }
+  if (proc.exitCode !== 0) {
+    const lines = proc.stderr.toString().trim().split('\n').filter(Boolean);
+    throw new Error(`Reranking failed: ${lines[lines.length - 1] ?? `exit code ${proc.exitCode}`}`);
+  }
+  const byId = new Map(results.map(r => [r.id, r]));
+  const scored = JSON.parse(proc.stdout.toString()) as { id: string; score: number }[];
+  return scored
+    .filter(s => byId.has(s.id))
+    .map(s => ({ ...byId.get(s.id)!, score: s.score }))
+    .slice(0, limit);
 }
 
 function toNumber(value: string | undefined, flag: string): number | undefined {
@@ -60,6 +88,7 @@ function main() {
       'saved-since': { type: 'string' }, 'saved-until': { type: 'string' },
       'min-likes': { type: 'string' }, 'min-views': { type: 'string' },
       ticker: { type: 'string' }, media: { type: 'string' }, quotes: { type: 'boolean' },
+      rerank: { type: 'boolean' },
       limit: { type: 'string', default: '20' }, json: { type: 'boolean' },
       db: { type: 'string', default: './data/bookmarks.db' },
       'embeddings-db': { type: 'string', default: './data/embeddings.db' },
@@ -78,6 +107,8 @@ function main() {
 
   const query = positionals.join(' ').trim();
   const limit = toNumber(o.limit, '--limit')!;
+  if (o.rerank && (!query || o.like)) throw new Error('--rerank needs a search query');
+  const pool = o.rerank ? Math.max(limit, RERANK_POOL) : limit;
   const filters: Filters = {
     from: o.from, since: o.since, until: o.until,
     savedSince: o['saved-since'], savedUntil: o['saved-until'],
@@ -93,17 +124,18 @@ function main() {
       console.error(`⚠️  ${status.missing} bookmarks have no embedding yet. Run ./embed-bookmarks.sh`);
     }
     if (o.like) {
-      results = similarToBookmark(db, o.like, filters, limit);
+      results = similarToBookmark(db, o.like, filters, pool);
     } else {
       if (!query) throw new Error(`--${o.semantic ? 'semantic' : 'hybrid'} needs a search query`);
       const vector = embedQuery(query, status.model);
       results = o.semantic
-        ? semanticSearch(db, vector, filters, limit)
-        : hybridSearch(db, query, vector, filters, limit);
+        ? semanticSearch(db, vector, filters, pool)
+        : hybridSearch(db, query, vector, filters, pool);
     }
   } else {
-    results = query ? keywordSearch(db, query, filters, limit) : listBookmarks(db, filters, limit);
+    results = query ? keywordSearch(db, query, filters, pool) : listBookmarks(db, filters, limit);
   }
+  if (o.rerank) results = rerankResults(query, results, limit);
 
   if (o.json) {
     for (const r of results) console.log(JSON.stringify(r));
