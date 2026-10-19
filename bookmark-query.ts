@@ -1,6 +1,7 @@
 // Search functions over the databases built by build-db.ts.
 // search-bookmarks.ts is the CLI; this file holds the logic so tests can call it directly.
-import type { Database } from 'bun:sqlite';
+import { Database } from 'bun:sqlite';
+import { existsSync } from 'fs';
 
 export interface Filters {
   from?: string;                 // username, case-insensitive, no leading @
@@ -139,4 +140,96 @@ export function listBookmarks(db: Database, f: Filters, limit: number): Result[]
   const rows = db.query(`SELECT ${COLUMNS} FROM bookmarks b WHERE ${where}
     ORDER BY b.created_at DESC LIMIT $limit`).all({ ...params, $limit: limit }) as any[];
   return rows.map(row => toResult(row, 0));
+}
+
+export const COLLECTION = 'bookmarks';
+const RRF_K = 60;
+const HYBRID_POOL = 200;
+const NO_EMBEDDINGS = 'No embeddings found. Run ./embed-bookmarks.sh';
+
+// Opens bookmarks.db read-only and attaches the embeddings and topics databases
+// that exist. They are separate files because bookmarks.db is rebuilt every run.
+export function openDatabases(paths: { db: string; embeddingsDb?: string; topicsDb?: string }): Database {
+  const db = new Database(paths.db, { readonly: true });
+  if (paths.embeddingsDb && existsSync(paths.embeddingsDb)) db.run('ATTACH DATABASE ? AS emb', [paths.embeddingsDb]);
+  if (paths.topicsDb && existsSync(paths.topicsDb)) db.run('ATTACH DATABASE ? AS topics', [paths.topicsDb]);
+  return db;
+}
+
+export function isAttached(db: Database, name: string): boolean {
+  return (db.query('PRAGMA database_list').all() as { name: string }[]).some(row => row.name === name);
+}
+
+function collection(db: Database): { id: number; model: string } {
+  if (!isAttached(db, 'emb')) throw new Error(NO_EMBEDDINGS);
+  const row = db.query('SELECT id, model FROM emb.collections WHERE name = ?').get(COLLECTION) as any;
+  if (!row) throw new Error(NO_EMBEDDINGS);
+  return row;
+}
+
+// llm stores vectors as packed little-endian float32. Copy the bytes, because
+// a Float32Array view needs 4-byte alignment and a blob may not have it.
+export function decodeVector(blob: Uint8Array): Float32Array {
+  return new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
+}
+
+export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
+  if (a.length !== b.length) {
+    throw new Error(`Vector length mismatch: ${a.length} vs ${b.length}. Re-run ./embed-bookmarks.sh`);
+  }
+  let dot = 0, normA = 0, normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  return normA === 0 || normB === 0 ? 0 : dot / Math.sqrt(normA * normB);
+}
+
+export function embeddingStatus(db: Database): { model: string; embedded: number; missing: number } {
+  const { id, model } = collection(db);
+  const row = db.query(`SELECT
+      count(e.id) AS embedded,
+      count(*) - count(e.id) AS missing
+    FROM bookmarks b LEFT JOIN emb.embeddings e ON e.id = b.id AND e.collection_id = ?`).get(id) as any;
+  return { model, embedded: row.embedded, missing: row.missing };
+}
+
+// Exact search: scores every filtered bookmark. At 35k vectors this takes tens of ms.
+function nearest(db: Database, queryVec: Float32Array, f: Filters, limit: number, excludeId?: string): Result[] {
+  const { id } = collection(db);
+  const { where, params } = filterSql(f);
+  const rows = db.query(`SELECT ${COLUMNS}, e.embedding
+    FROM bookmarks b JOIN emb.embeddings e ON e.id = b.id AND e.collection_id = $collection
+    WHERE ${where}`).all({ ...params, $collection: id }) as any[];
+  return rows
+    .filter(row => row.id !== excludeId)
+    .map(row => toResult(row, cosineSimilarity(decodeVector(row.embedding), queryVec)))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+export function semanticSearch(db: Database, queryVec: Float32Array, f: Filters, limit: number): Result[] {
+  return nearest(db, queryVec, f, limit);
+}
+
+export function similarToBookmark(db: Database, id: string, f: Filters, limit: number): Result[] {
+  const { id: collectionId } = collection(db);
+  const row = db.query('SELECT embedding FROM emb.embeddings WHERE collection_id = ? AND id = ?')
+    .get(collectionId, id) as any;
+  if (!row) throw new Error(`Bookmark ${id} has no embedding. Run ./embed-bookmarks.sh`);
+  return nearest(db, decodeVector(row.embedding), f, limit, id);
+}
+
+// Reciprocal rank fusion: each list adds 1 / (60 + rank) for the bookmarks it ranks.
+export function hybridSearch(db: Database, query: string, queryVec: Float32Array, f: Filters, limit: number): Result[] {
+  const fused = new Map<string, Result>();
+  for (const list of [keywordSearch(db, query, f, HYBRID_POOL), semanticSearch(db, queryVec, f, HYBRID_POOL)]) {
+    list.forEach((result, index) => {
+      const entry = fused.get(result.id) ?? { ...result, score: 0 };
+      entry.score += 1 / (RRF_K + index + 1);
+      fused.set(result.id, entry);
+    });
+  }
+  return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }

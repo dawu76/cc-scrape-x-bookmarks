@@ -1,55 +1,12 @@
 import { test, expect, describe } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
 import { join } from "path";
-import { buildDatabase } from "../build-db.ts";
-import { toFtsQuery, rankScore, keywordSearch, listBookmarks } from "../bookmark-query.ts";
-
-function bookmark(id: string, username: string, text: string, created: string, captured: string, extra: object = {}) {
-  return {
-    id, url: `https://x.com/${username}/status/${id}`, username, displayName: username.toUpperCase(),
-    isVerified: false, text, timestamp: created,
-    metrics: { replies: 0, retweets: 0, likes: 0, bookmarks: 0, views: 0 },
-    media: [], isRetweet: false, isQuoteTweet: false, quotedTweet: null,
-    capturedAt: captured, source: "graphql-api",
-    ...extra
-  };
-}
-
-const metrics = (likes: number, views = 0) => ({ replies: 0, retweets: 0, likes, bookmarks: 0, views });
-
-export const FIXTURE = [
-  bookmark("1", "alice", "Nvidia capex keeps rising $NVDA", "2026-03-31T23:00:00.000Z", "2026-10-01T00:00:00.000Z", {
-    metrics: metrics(5000, 90000),
-    media: [{ id: "p1", type: "photo", url: "https://pbs.twimg.com/media/p1.jpg" }]
-  }),
-  bookmark("2", "bob", "crypto and nvidia", "2026-04-02T00:00:00.000Z", "2026-04-03T00:00:00.000Z", {
-    metrics: metrics(10), isQuoteTweet: true, quotedTweet: { id: "9", username: "q", text: "rate cuts coming" }
-  }),
-  bookmark("3", "carol", "AT&T it's covid-19 news about semiconductors", "2026-01-15T00:00:00.000Z", "2026-01-16T00:00:00.000Z", {
-    metrics: metrics(300),
-    media: [{ id: "v1", type: "video", url: "https://pbs.twimg.com/media/v1.jpg" }]
-  }),
-  bookmark("4", "dave", "Fed rate cuts are coming", "2026-02-01T00:00:00.000Z", "2026-02-02T00:00:00.000Z", {
-    metrics: metrics(50)
-  }),
-  bookmark("5", "alice", "unrelated gardening", "2026-05-01T00:00:00.000Z", "2026-05-02T00:00:00.000Z", {
-    metrics: metrics(1)
-  })
-];
-
-// Builds a bookmarks.db from bookmark objects and returns its path
-export function buildFixture(bookmarks: object[] = FIXTURE) {
-  const dir = mkdtempSync(join(tmpdir(), "bm-query-"));
-  const input = join(dir, "latest.json");
-  const media = join(dir, "media");
-  mkdirSync(media);
-  writeFileSync(input, JSON.stringify({ bookmarks }));
-  const dbPath = join(dir, "bookmarks.db");
-  buildDatabase(input, dbPath, media);
-  return { dir, dbPath };
-}
+import { buildFixture, createEmbeddingsDb } from "./db-fixtures.ts";
+import {
+  toFtsQuery, rankScore, keywordSearch, listBookmarks, openDatabases, decodeVector, cosineSimilarity,
+  embeddingStatus, semanticSearch, similarToBookmark, hybridSearch
+} from "../bookmark-query.ts";
+import { FIXTURE_MODEL, FIXTURE_VECTORS } from "./db-fixtures.ts";
 
 function openFixture() {
   return new Database(buildFixture().dbPath, { readonly: true });
@@ -166,5 +123,63 @@ describe("rankScore", () => {
   });
   test("more likes never scores lower when relevance and age are equal", () => {
     expect(rankScore(5, 1000, 30)).toBeGreaterThanOrEqual(rankScore(5, 10, 30));
+  });
+});
+
+describe("semantic", () => {
+  function openWithEmbeddings() {
+    const { dir, dbPath } = buildFixture();
+    const embeddingsDb = createEmbeddingsDb(join(dir, "embeddings.db"), FIXTURE_MODEL, FIXTURE_VECTORS);
+    return openDatabases({ db: dbPath, embeddingsDb });
+  }
+  const vec = (v: number[]) => new Float32Array(v);
+
+  test("decodeVector copies from an unaligned blob", () => {
+    const bytes = new Uint8Array(new Float32Array([0.5, -1, 2]).buffer);
+    const padded = new Uint8Array(bytes.length + 1);
+    padded.set(bytes, 1);
+    expect([...decodeVector(padded.subarray(1))]).toEqual([0.5, -1, 2]);
+  });
+
+  test("cosineSimilarity rejects vectors of different lengths", () => {
+    expect(() => cosineSimilarity(vec([1, 0, 0]), vec([1, 0, 0, 0]))).toThrow("Vector length mismatch: 3 vs 4");
+  });
+
+  test("semanticSearch rejects a query from a different model size", () => {
+    expect(() => semanticSearch(openWithEmbeddings(), vec([1, 0, 0, 0]), {}, 10)).toThrow("Vector length mismatch: 3 vs 4");
+  });
+
+  test("semanticSearch orders by similarity", () => {
+    const results = semanticSearch(openWithEmbeddings(), vec([1, 0, 0]), {}, 2);
+    expect(results.map(r => r.id)).toEqual(["1", "2"]);
+    expect(results[0].score).toBeCloseTo(1);
+  });
+
+  test("filters apply to semantic results", () => {
+    expect(semanticSearch(openWithEmbeddings(), vec([1, 0, 0]), { from: "bob" }, 10).map(r => r.id)).toEqual(["2"]);
+  });
+
+  test("similarToBookmark leaves out the bookmark itself", () => {
+    const results = similarToBookmark(openWithEmbeddings(), "1", {}, 10);
+    expect(results.map(r => r.id)).not.toContain("1");
+    expect(results[0].id).toBe("2");
+  });
+
+  test("hybridSearch puts the top match of both lists first", () => {
+    expect(hybridSearch(openWithEmbeddings(), "nvidia", vec([1, 0, 0]), {}, 10)[0].id).toBe("1");
+  });
+
+  test("hybridSearch keeps keyword-only matches", () => {
+    // Bookmark 4 matches "fed" but has no embedding
+    expect(hybridSearch(openWithEmbeddings(), "fed", vec([1, 0, 0]), {}, 10).map(r => r.id)).toContain("4");
+  });
+
+  test("embeddingStatus counts bookmarks without embeddings", () => {
+    expect(embeddingStatus(openWithEmbeddings())).toEqual({ model: FIXTURE_MODEL, embedded: 4, missing: 1 });
+  });
+
+  test("semantic search without embeddings names the fix", () => {
+    const db = openDatabases({ db: buildFixture().dbPath });
+    expect(() => semanticSearch(db, vec([1, 0, 0]), {}, 10)).toThrow("./embed-bookmarks.sh");
   });
 });
