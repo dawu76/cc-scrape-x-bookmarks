@@ -1,0 +1,121 @@
+import { test, expect } from "bun:test";
+import { chmodSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+import { queryText } from "../bookmark-query.ts";
+import { buildFixture, createEmbeddingsDb, FIXTURE_MODEL, FIXTURE_VECTORS } from "./db-fixtures.ts";
+
+// A fixture bookmarks.db plus embeddings.db, and a fake llm that records its
+// arguments and always returns [1,0,0]
+function setup() {
+  const { dir, dbPath } = buildFixture();
+  const embeddingsDb = createEmbeddingsDb(join(dir, "embeddings.db"), FIXTURE_MODEL, FIXTURE_VECTORS);
+  const fakeLlm = join(dir, "fake-llm.sh");
+  const argsFile = join(dir, "llm-args.txt");
+  writeFileSync(fakeLlm, `#!/bin/sh\nprintf '%s\\n' "$@" > "$ARGS_FILE"\necho '[1,0,0]'\n`);
+  chmodSync(fakeLlm, 0o755);
+  const paths = ["--db", dbPath, "--embeddings-db", embeddingsDb, "--topics-db", join(dir, "topics.db")];
+  return { dir, dbPath, embeddingsDb, fakeLlm, argsFile, paths };
+}
+
+function run(args: string[], env: Record<string, string> = {}) {
+  const proc = Bun.spawnSync(["bun", "search-bookmarks.ts", ...args], {
+    cwd: import.meta.dir + "/..", env: { ...process.env, ...env }
+  });
+  return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+}
+
+const jsonLines = (stdout: string) => stdout.trim().split("\n").map(line => JSON.parse(line));
+
+test("keyword search prints matching URLs", () => {
+  const { paths } = setup();
+  const result = run(["nvidia", ...paths]);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain("https://x.com/alice/status/1");
+  expect(result.stdout).toContain("@alice ♥5000");
+});
+
+test("--json prints one result per line", () => {
+  const { paths } = setup();
+  const lines = jsonLines(run(["nvidia", "--json", ...paths]).stdout);
+  expect(lines.length).toBe(2);
+  for (const line of lines) expect(typeof line.id).toBe("string");
+});
+
+test("filters reach the search", () => {
+  const { paths } = setup();
+  expect(jsonLines(run(["nvidia", "--json", "--min-likes", "100", ...paths]).stdout).map(r => r.id)).toEqual(["1"]);
+});
+
+test("no query lists bookmarks newest first", () => {
+  const { paths } = setup();
+  expect(jsonLines(run(["--json", "--limit", "2", ...paths]).stdout).map(r => r.id)).toEqual(["5", "2"]);
+});
+
+test("--semantic ranks by the query embedding", () => {
+  const { paths, fakeLlm, argsFile } = setup();
+  const result = run(["anything", "--semantic", "--json", ...paths], { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
+  expect(result.code).toBe(0);
+  expect(jsonLines(result.stdout)[0].id).toBe("1");
+});
+
+test("adds the BGE query prefix", () => {
+  const { paths, fakeLlm, argsFile } = setup();
+  run(["rate cuts", "--semantic", ...paths], { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
+  const args = readFileSync(argsFile, "utf8").trim().split("\n");
+  expect(args.slice(0, 3)).toEqual(["embed", "-m", FIXTURE_MODEL]);
+  expect(args[args.indexOf("-c") + 1]).toBe("Represent this sentence for searching relevant passages: rate cuts");
+});
+
+test("queryText leaves other models' queries alone", () => {
+  expect(queryText("some/other-model", "rate cuts")).toBe("rate cuts");
+});
+
+test("--like finds similar bookmarks without calling llm", () => {
+  const { paths } = setup();
+  const result = run(["--like", "1", "--json", ...paths], { LLM_BIN: "/nonexistent" });
+  expect(result.code).toBe(0);
+  expect(jsonLines(result.stdout)[0].id).toBe("2");
+});
+
+test("--hybrid combines keyword and semantic results", () => {
+  const { paths, fakeLlm, argsFile } = setup();
+  const result = run(["nvidia", "--hybrid", "--json", ...paths], { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
+  expect(jsonLines(result.stdout)[0].id).toBe("1");
+});
+
+test("warns about bookmarks without embeddings", () => {
+  const { paths, fakeLlm, argsFile } = setup();
+  const result = run(["anything", "--semantic", ...paths], { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
+  expect(result.stderr).toContain("1 bookmarks have no embedding yet. Run ./embed-bookmarks.sh");
+});
+
+test("--semantic without an embeddings db names the fix", () => {
+  const { dir, dbPath, fakeLlm, argsFile } = setup();
+  const result = run(["anything", "--semantic", "--db", dbPath, "--embeddings-db", join(dir, "missing.db")],
+    { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("./embed-bookmarks.sh");
+});
+
+test("--semantic without llm installed names the fix", () => {
+  const { paths } = setup();
+  const result = run(["anything", "--semantic", ...paths], { LLM_BIN: "/nonexistent" });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("uv tool install llm");
+});
+
+test("a query of only excluded terms fails with one line, no stack trace", () => {
+  const { paths } = setup();
+  const result = run([...paths, "--", "-crypto"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr.trim().split("\n").length).toBe(1);
+  expect(result.stderr).toContain("❌");
+  expect(result.stderr).not.toMatch(/^\s+at /m);
+});
+
+test("a missing database names the fix", () => {
+  const { dir } = setup();
+  const result = run(["nvidia", "--db", join(dir, "nope.db")]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("bun build-db.ts");
+});

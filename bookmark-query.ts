@@ -233,3 +233,16 @@ export function hybridSearch(db: Database, query: string, queryVec: Float32Array
   }
   return [...fused.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
+
+// Some models retrieve better when a search query, but not the stored text,
+// starts with an instruction. Keyed by the model ID that embeddings.db records.
+const BGE_QUERY_PREFIX = 'Represent this sentence for searching relevant passages: ';
+export const QUERY_PREFIXES: Record<string, string> = {
+  'sentence-transformers/BAAI/bge-small-en-v1.5': BGE_QUERY_PREFIX,
+  'sentence-transformers/BAAI/bge-base-en-v1.5': BGE_QUERY_PREFIX,
+  'sentence-transformers/BAAI/bge-large-en-v1.5': BGE_QUERY_PREFIX
+};
+
+export function queryText(model: string, text: string): string {
+  return (QUERY_PREFIXES[model] ?? '') + text;
+}
