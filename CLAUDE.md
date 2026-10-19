@@ -289,7 +289,7 @@ below the sum: in incremental runs the first page is counted as new before seed
 IDs load (see Step 3), and in full runs nearly every bookmark is already in the
 collection.
 
-Then continue to Step 9. Every run ends there.
+Then continue to Step 9 and Step 10. Every run ends with Step 10.
 
 ### Step 9: Download Photos
 
@@ -315,6 +315,78 @@ timeouts, network errors, recorded as status 0) is retried on the next run.
 Image URLs stop working when a tweet is deleted, so the sooner a photo is
 downloaded, the more likely it is to still exist.
 
+### Step 10: Build the Search Database
+
+Run on every run, after Step 9. The JSON collection stays the source of
+truth; these files are derived from it and can be deleted and rebuilt.
+
+```bash
+bun build-db.ts
+# ✅ Wrote <N> bookmarks (<N> media, <N> ticker mentions) to ./data/bookmarks.db
+./embed-bookmarks.sh
+# ✅ Embeddings: <N> in ./data/embeddings.db
+```
+
+- `build-db.ts` rebuilds `data/bookmarks.db` from scratch in about a second:
+  flat columns, media, a `tickers` table and an FTS5 index. It writes to a
+  `.tmp` file and renames it, so a failed build leaves the old file working.
+- `embed-bookmarks.sh` embeds bookmarks with `llm` and
+  `BAAI/bge-small-en-v1.5` into `data/embeddings.db`. The first run takes
+  about 4 minutes on Apple silicon; later runs take about 15 seconds and
+  only embed new bookmarks. It needs `llm` once:
+  `uv tool install --python 3.13 llm --with llm-sentence-transformers`.
+  Embeddings live in their own file so rebuilding `bookmarks.db` never
+  discards them.
+- To change the embedding model, delete `data/embeddings.db` and run
+  `EMBED_MODEL=<model> ./embed-bookmarks.sh`. The script refuses to mix two
+  models in one collection.
+
+Optional, when you want fresh topics:
+
+```bash
+uv run analyze_topics.py
+# ✅ <K> topics, <N>% outliers, <N> bookmarks → ./data/topics.db (<N>s)
+```
+
+This refits BERTopic on all embeddings in about 35 seconds (64 topics and 14%
+outliers on 2026-10-18; `--min-topic-size 25` gives about 110 finer topics).
+Topic IDs change on every refit, so don't store them anywhere.
+
+To browse in Datasette (port 8081): `./view-db.sh`.
+
+## 🔎 Querying the Collection
+
+For any question about the bookmarks (search, counts, summaries, topics),
+use the search database from Step 10. **Never read
+`data/x-bookmarks-latest.json` to answer a question.**
+
+```bash
+# Keyword search with filters. Terms are ANDed; -word excludes, "a phrase", word*
+bun search-bookmarks.ts "capex -crypto" --since 2026-01-01 --min-likes 500 --limit 50 --json
+
+# Search by meaning (embeds the query with llm)
+bun search-bookmarks.ts --semantic "europe energy crisis" --limit 50 --json
+
+# Keyword + meaning together, then rescored by a cross-encoder (slower, a few
+# seconds per search; use when result quality matters more than speed)
+bun search-bookmarks.ts --hybrid "AI capex bubble" --rerank --limit 20 --json
+
+# Bookmarks per month by approximate bookmark date
+sqlite3 data/bookmarks.db "select substr(captured_at, 1, 7) m, count(*) from bookmarks group by m order by m"
+```
+
+- Other filters: `--from user`, `--until`, `--saved-since`/`--saved-until`
+  (bookmark date, `captured_at`), `--min-views`, `--ticker NVDA`,
+  `--media photo|video|any`, `--quotes`, `--like <bookmark id>`. Run
+  `bun search-bookmarks.ts --help` for the list.
+- For summaries, fetch at most about 200 results with `--json` and summarize
+  those. Narrow with filters instead of raising the limit.
+- Topics: `bun search-bookmarks.ts --list-topics`, then
+  `bun search-bookmarks.ts --topic <N> --json --limit 100`.
+- For counts and aggregates, query `data/bookmarks.db` with `sqlite3`.
+  Tables: `bookmarks`, `media`, `tickers`, `bookmarks_fts`; `data/topics.db`
+  has `topics`, `bookmark_topics` and `topic_months`.
+
 ## 📊 What You Get
 
 - **All bookmarks** (not just 5-10 visible ones)
@@ -323,6 +395,7 @@ downloaded, the more likely it is to still exist.
 - **Media attachments** (photos, videos)
 - **Quoted tweets** (`quotedTweet`: id, author, display name, text, date, media; `null` for non-quotes)
 - **Downloaded photos** (small size, in `data/media/`; Step 9)
+- **Search database** (keyword, semantic and topic search over SQLite; Step 10)
 - **Timestamps and URLs**
 - **Automatic deduplication**
 
@@ -469,10 +542,17 @@ bun test
 
 Covers the interceptor (extraction, quoted tweets, auto-stop, batch saving,
 sentinel, auto-scroll watchdog), `export-seed-ids.ts`, `combine-bookmarks.ts`
-(merging, backups, retention, cleanup) and `download-media.ts` (against a local
-test server, never X). `build-interceptor-loader.ts` and the viewer have no
-tests. Run it after changing any script, then rebuild the loader (Step 3)
-before the next browser run.
+(merging, backups, retention, cleanup), `download-media.ts` (against a local
+test server, never X), `build-db.ts`, `bookmark-query.ts` and
+`search-bookmarks.ts` (with a fake `llm` and reranker). `build-interceptor-loader.ts`,
+`embed-bookmarks.sh`, `view-db.sh` and the viewer have no tests. Run it after
+changing any script, then rebuild the loader (Step 3) before the next browser run.
+
+The Python scripts (`rerank.py`, `analyze_topics.py`) have their own tests:
+
+```bash
+uv run --python 3.13 --with pytest --with numpy pytest tests -q
+```
 
 ---
 
@@ -641,4 +721,4 @@ return `New bookmarks: ${count}, Stopped: ${stopped}`;
 
 ---
 
-**🎉 Ready to extract your entire X bookmark collection? Follow Steps 1-9 above.**
+**🎉 Ready to extract your entire X bookmark collection? Follow Steps 1-10 above.**

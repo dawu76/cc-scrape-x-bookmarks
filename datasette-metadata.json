@@ -1,0 +1,16 @@
+{
+  "title": "X bookmarks",
+  "databases": {
+    "bookmarks": {
+      "tables": {
+        "bookmarks": {
+          "fts_table": "bookmarks_fts",
+          "fts_pk": "rowid",
+          "sort_desc": "created_at",
+          "facets": ["username", "is_quote"],
+          "size": 50
+        }
+      }
+    }
+  }
+}

@@ -108,6 +108,28 @@ This will start a local web server and open the viewer in your browser. Press `C
 - `"exact phrase"` - Must match exactly
 - `-spam` - Exclude term
 
+## 🔎 Searching Your Bookmarks
+
+After each run, build a SQLite search database from the collection (Step 10
+in CLAUDE.md):
+
+```bash
+bun build-db.ts            # keyword index, about a second
+./embed-bookmarks.sh       # embeddings for search by meaning; needs llm (see CLAUDE.md)
+uv run analyze_topics.py   # optional: group bookmarks into topics
+```
+
+Then search from the terminal:
+
+```bash
+bun search-bookmarks.ts "capex -crypto" --since 2026-01-01 --min-likes 500
+bun search-bookmarks.ts --semantic "europe energy crisis"
+bun search-bookmarks.ts --hybrid "AI capex bubble" --rerank
+bun search-bookmarks.ts --list-topics
+```
+
+Or browse with Datasette: `./view-db.sh` (port 8081).
+
 ## 🔧 Troubleshooting
 
 ### "command not found: bun"
