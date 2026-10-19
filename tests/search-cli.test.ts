@@ -190,3 +190,28 @@ test("--topic without a topics db names the fix", () => {
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("uv run analyze_topics.py");
 });
+
+test("an unquoted -word suggests quoting the query", () => {
+  const { paths } = setup();
+  const result = run(["nvidia", "-crypto", ...paths]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('Quote the whole query: bun search-bookmarks.ts "nvidia -crypto"');
+});
+
+test("--limit must be a positive whole number", () => {
+  const { paths } = setup();
+  for (const limit of ["-1", "0", "1.5"]) {
+    const result = run([`--limit=${limit}`, ...paths]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("--limit needs a positive whole number");
+  }
+});
+
+test("dates must be YYYY-MM-DD", () => {
+  const { paths } = setup();
+  for (const flag of ["--since", "--until", "--saved-since", "--saved-until"]) {
+    const result = run([flag, "2026-1-5", ...paths]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`${flag} needs a date like 2026-01-31`);
+  }
+});

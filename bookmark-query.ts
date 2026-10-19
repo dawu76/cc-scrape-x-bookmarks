@@ -81,7 +81,9 @@ export function toFtsQuery(input: string): string {
       ? "A search needs at least one term that isn't excluded"
       : 'Search query is empty');
   }
-  return [parts.join(' '), ...excluded.map(term => `NOT ${term}`)].join(' ');
+  // NOT binds tighter than OR, so group the rest or an exclusion only covers the last OR branch
+  const included = excluded.length > 0 && parts.length > 1 ? `(${parts.join(' ')})` : parts.join(' ');
+  return [included, ...excluded.map(term => `NOT ${term}`)].join(' ');
 }
 
 export function filterSql(f: Filters): { where: string; params: Params } {

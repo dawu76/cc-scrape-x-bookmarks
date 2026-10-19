@@ -70,6 +70,24 @@ function toNumber(value: string | undefined, flag: string): number | undefined {
   return n;
 }
 
+function toDate(value: string | undefined, flag: string): string | undefined {
+  if (value !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error(`${flag} needs a date like 2026-01-31, got "${value}"`);
+  }
+  return value;
+}
+
+// parseArgs reads an unquoted -word as an option; point to the quoted form instead
+function parseOptions(args: string[], options: Parameters<typeof parseArgs>[0]['options']) {
+  try {
+    return parseArgs({ args, allowPositionals: true, options });
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ERR_PARSE_ARGS_UNKNOWN_OPTION') throw error;
+    const words = args.slice(0, Math.max(args.findIndex(a => a.startsWith('--')), 0) || args.length);
+    throw new Error(`Unknown option. To exclude a word, Quote the whole query: bun search-bookmarks.ts "${words.join(' ')}"`);
+  }
+}
+
 function format(r: Result): string {
   const text = [r.text, r.quotedText && `[quoting @${r.quotedUsername}: ${r.quotedText}]`]
     .filter(Boolean).join(' ').replace(/\s+/g, ' ');
@@ -81,10 +99,7 @@ function format(r: Result): string {
 }
 
 function main() {
-  const { values: o, positionals } = parseArgs({
-    args: Bun.argv.slice(2),
-    allowPositionals: true,
-    options: {
+  const { values: o, positionals } = parseOptions(Bun.argv.slice(2), {
       semantic: { type: 'boolean' }, hybrid: { type: 'boolean' }, like: { type: 'string' },
       from: { type: 'string' }, since: { type: 'string' }, until: { type: 'string' },
       'saved-since': { type: 'string' }, 'saved-until': { type: 'string' },
@@ -96,7 +111,6 @@ function main() {
       'embeddings-db': { type: 'string', default: './data/embeddings.db' },
       'topics-db': { type: 'string', default: './data/topics.db' },
       help: { type: 'boolean', short: 'h' }
-    }
   });
   if (o.help) {
     console.log(USAGE);
@@ -109,11 +123,12 @@ function main() {
 
   const query = positionals.join(' ').trim();
   const limit = toNumber(o.limit, '--limit')!;
+  if (!Number.isInteger(limit) || limit < 1) throw new Error(`--limit needs a positive whole number, got "${o.limit}"`);
   if (o.rerank && (!query || o.like)) throw new Error('--rerank needs a search query');
   const pool = o.rerank ? Math.max(limit, RERANK_POOL) : limit;
   const filters: Filters = {
-    from: o.from, since: o.since, until: o.until,
-    savedSince: o['saved-since'], savedUntil: o['saved-until'],
+    from: o.from, since: toDate(o.since, '--since'), until: toDate(o.until, '--until'),
+    savedSince: toDate(o['saved-since'], '--saved-since'), savedUntil: toDate(o['saved-until'], '--saved-until'),
     minLikes: toNumber(o['min-likes'], '--min-likes'), minViews: toNumber(o['min-views'], '--min-views'),
     ticker: o.ticker, media: o.media as Filters['media'], quotesOnly: o.quotes,
     topic: toNumber(o.topic, '--topic')

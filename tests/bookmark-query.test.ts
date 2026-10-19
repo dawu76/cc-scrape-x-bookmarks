@@ -24,6 +24,9 @@ describe("toFtsQuery", () => {
   test("keeps phrases and operators", () => {
     expect(toFtsQuery('"rate cuts" OR fed')).toBe('"rate cuts" OR "fed"');
   });
+  test("exclusions apply to every OR branch", () => {
+    expect(toFtsQuery("bitcoin OR ethereum -crypto")).toBe('("bitcoin" OR "ethereum") NOT "crypto"');
+  });
   test("keeps prefix searches", () => {
     expect(toFtsQuery("semi*")).toBe('"semi"*');
   });
@@ -57,6 +60,11 @@ describe("keywordSearch", () => {
   test("excludes terms", () => {
     const db = openFixture();
     expect(ids(keywordSearch(db, "nvidia -crypto", {}, 10))).toEqual(["1"]);
+  });
+
+  test("excludes terms across OR", () => {
+    // Bookmark 2 mentions nvidia and crypto
+    expect(ids(keywordSearch(openFixture(), "nvidia OR fed -crypto", {}, 10))).toEqual(["1", "4"]);
   });
 
   test("applies filters", () => {
