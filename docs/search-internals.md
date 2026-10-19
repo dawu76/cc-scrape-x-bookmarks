@@ -299,9 +299,10 @@ The result was 73 topics on 2026-10-19. Every refit renumbers the topics, so
 a topic number is only good until the next refit. `build_info` records the
 parameters each `topics.db` was built with.
 
-`topic_months` counts each topic's bookmarks by `captured_at` month, which
-has the October 2025 problem described above. For a topic trend by tweet
-date, use `--topic N --count-by month`.
+`topic_months` counts each topic's bookmarks by tweet month (`created_at`),
+not `captured_at`, for the October 2025 reason described above.
+`--topic N --count-by month` gives the same trend with other filters
+applied.
 
 ## Errors and setup messages
 

@@ -41,12 +41,12 @@ REASSIGN_PERCENTILE = 10
 
 
 def load_inputs(bookmarks_db: str, embeddings_db: str, collection: str = "bookmarks"):
-    """Returns ids, docs, an n x d float32 matrix and YYYY-MM capture months,
+    """Returns ids, docs, an n x d float32 matrix and YYYY-MM tweet months,
     for bookmarks that have embeddings, all in the same order."""
     db = sqlite3.connect(bookmarks_db)
     db.execute("ATTACH DATABASE ? AS emb", (embeddings_db,))
     rows = db.execute("""
-        SELECT b.id, b.text, b.quoted_text, b.captured_at, e.embedding
+        SELECT b.id, b.text, b.quoted_text, b.created_at, e.embedding
         FROM bookmarks b
         JOIN emb.embeddings e ON e.id = b.id
         JOIN emb.collections c ON c.id = e.collection_id AND c.name = ?
@@ -60,6 +60,7 @@ def load_inputs(bookmarks_db: str, embeddings_db: str, collection: str = "bookma
     docs = [r[1] + (f"\n\n{r[2]}" if r[2] else "") for r in rows]
     # llm stores vectors as little-endian float32
     embeddings = np.array([np.frombuffer(r[4], dtype="<f4") for r in rows], dtype=np.float32)
+    # Tweet date: captured_at puts most of the collection in 2025-10, the first scrape
     months = [r[3][:7] if r[3] else None for r in rows]
     return ids, docs, embeddings, months
 

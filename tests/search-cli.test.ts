@@ -232,7 +232,7 @@ test("an unquoted -word suggests quoting the query", () => {
   const { paths } = setup();
   const result = run(["nvidia", "-crypto", ...paths]);
   expect(result.code).toBe(1);
-  expect(result.stderr).toContain('Quote the whole query: bun search-bookmarks.ts "nvidia -crypto"');
+  expect(result.stderr).toContain('To exclude a word, quote the whole query: bun search-bookmarks.ts "nvidia -crypto"');
 });
 
 test("--limit must be a positive whole number", () => {

@@ -117,7 +117,7 @@ function parseOptions(args: string[], options: Parameters<typeof parseArgs>[0]['
   } catch (error) {
     if ((error as { code?: string }).code !== 'ERR_PARSE_ARGS_UNKNOWN_OPTION') throw error;
     const words = args.slice(0, Math.max(args.findIndex(a => a.startsWith('--')), 0) || args.length);
-    throw new Error(`Unknown option. To exclude a word, Quote the whole query: bun search-bookmarks.ts "${words.join(' ')}"`);
+    throw new Error(`Unknown option. To exclude a word, quote the whole query: bun search-bookmarks.ts "${words.join(' ')}"`);
   }
 }
 

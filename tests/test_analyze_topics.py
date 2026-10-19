@@ -16,11 +16,12 @@ BIG_ID = "2111615777241530540"
 def make_dbs(tmp_path):
     bookmarks_db = tmp_path / "bookmarks.db"
     db = sqlite3.connect(bookmarks_db)
-    db.execute("CREATE TABLE bookmarks (id TEXT PRIMARY KEY, text TEXT, quoted_text TEXT, captured_at TEXT)")
-    db.executemany("INSERT INTO bookmarks VALUES (?, ?, ?, ?)", [
-        (BIG_ID, "rate cuts", None, "2026-10-18T16:08:28.110Z"),
-        ("b", "chips", "quoted chips", "2026-09-01T00:00:00.000Z"),
-        ("c", "no embedding", None, "2026-08-01T00:00:00.000Z"),
+    db.execute("CREATE TABLE bookmarks (id TEXT PRIMARY KEY, text TEXT, quoted_text TEXT, created_at TEXT, captured_at TEXT)")
+    # captured_at is when a scrape first saw the bookmark, not the tweet date
+    db.executemany("INSERT INTO bookmarks VALUES (?, ?, ?, ?, ?)", [
+        (BIG_ID, "rate cuts", None, "2024-03-05T09:00:00.000Z", "2025-10-15T16:08:28.110Z"),
+        ("b", "chips", "quoted chips", "2023-11-20T00:00:00.000Z", "2025-10-15T00:00:00.000Z"),
+        ("c", "no embedding", None, "2023-01-01T00:00:00.000Z", "2025-10-15T00:00:00.000Z"),
     ])
     db.commit()
     db.close()
@@ -46,7 +47,7 @@ def test_load_inputs_keeps_ids_and_skips_unembedded(tmp_path):
     assert docs == ["rate cuts", "chips\n\nquoted chips"]
     assert embeddings.dtype == np.float32
     assert embeddings.tolist() == [[0.5, -1.0, 2.0], [1.0, 0.0, 0.0]]
-    assert months == ["2026-10", "2026-09"]
+    assert months == ["2024-03", "2023-11"]
 
 
 def test_write_results(tmp_path):
