@@ -39,6 +39,13 @@ describe("toFtsQuery", () => {
   test("rejects an empty query", () => {
     expect(() => toFtsQuery("  ")).toThrow();
   });
+  test("anyTerm joins terms with OR", () => {
+    expect(toFtsQuery("rate cuts coming", { anyTerm: true })).toBe('"rate" OR "cuts" OR "coming"');
+  });
+  test("anyTerm keeps phrases, explicit operators and exclusions", () => {
+    expect(toFtsQuery('"rate cuts" nvidia AND capex -crypto', { anyTerm: true }))
+      .toBe('("rate cuts" OR "nvidia" AND "capex") NOT "crypto"');
+  });
   test("excludes a phrase", () => {
     expect(toFtsQuery('nvidia -"capex keeps"')).toBe('"nvidia" NOT "capex keeps"');
   });
@@ -210,6 +217,11 @@ describe("semantic", () => {
 
   test("hybridSearch puts the top match of both lists first", () => {
     expect(hybridSearch(openWithEmbeddings(), "nvidia", vec([1, 0, 0]), {}, 10)[0].id).toBe("1");
+  });
+
+  test("hybridSearch matches any keyword, so a question still gets keyword results", () => {
+    // No bookmark has both words. Bookmark 4 has no embedding, so only the keyword half can find it.
+    expect(hybridSearch(openWithEmbeddings(), "fed gardening", vec([1, 0, 0]), {}, 10).map(r => r.id)).toContain("4");
   });
 
   test("hybridSearch keeps keyword-only matches", () => {

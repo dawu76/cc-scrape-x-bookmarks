@@ -43,8 +43,9 @@ const term = (text: string) => text.endsWith('*') && text.length > 1 ? `${quote(
 
 // Turns what a person types into an FTS5 query that can't raise a syntax error.
 // Every term is quoted, so punctuation like AT&T or it's is safe. Excluded
-// terms go last because FTS5's NOT needs a term on its left.
-export function toFtsQuery(input: string): string {
+// terms go last because FTS5's NOT needs a term on its left. Terms are ANDed;
+// anyTerm ORs them instead, for a question typed in plain words.
+export function toFtsQuery(input: string, options: { anyTerm?: boolean } = {}): string {
   const tokens: { text: string; phrase: boolean; excluded?: boolean }[] = [];
   let i = 0;
   while (i < input.length) {
@@ -67,14 +68,18 @@ export function toFtsQuery(input: string): string {
 
   const parts: string[] = [];
   const excluded: string[] = [];
+  const lastIsTerm = () => parts.length > 0 && !/^(AND|OR|NOT)$/.test(parts[parts.length - 1]);
+  const addTerm = (t: string) => {
+    if (options.anyTerm && lastIsTerm()) parts.push('OR');
+    parts.push(t);
+  };
   tokens.forEach((token, index) => {
     const { text } = token;
-    if (token.phrase) { (token.excluded ? excluded : parts).push(quote(text)); return; }
+    if (token.phrase) { token.excluded ? excluded.push(quote(text)) : addTerm(quote(text)); return; }
     const isOperator = text === 'AND' || text === 'OR' || text === 'NOT';
-    const lastIsTerm = parts.length > 0 && !/^(AND|OR|NOT)$/.test(parts[parts.length - 1]);
-    if (isOperator && lastIsTerm && index < tokens.length - 1) { parts.push(text); return; }
+    if (isOperator && lastIsTerm() && index < tokens.length - 1) { parts.push(text); return; }
     if (text.startsWith('-') && text.length > 1) { excluded.push(term(text.slice(1))); return; }
-    parts.push(term(text));
+    addTerm(term(text));
   });
 
   // Drop an operator left dangling at the end, e.g. "nvidia OR -crypto"
@@ -138,7 +143,8 @@ function checkFilters(db: Database, f: Filters) {
   if (f.topic != null && !isAttached(db, 'topics')) throw new Error(NO_TOPICS);
 }
 
-export function keywordSearch(db: Database, query: string, f: Filters, limit: number): Result[] {
+export function keywordSearch(db: Database, query: string, f: Filters, limit: number,
+                              options: { anyTerm?: boolean } = {}): Result[] {
   checkFilters(db, f);
   const { where, params } = filterSql(f);
   const rows = db.query(`
@@ -146,7 +152,7 @@ export function keywordSearch(db: Database, query: string, f: Filters, limit: nu
     FROM bookmarks_fts JOIN bookmarks b ON b.rowid = bookmarks_fts.rowid
     WHERE bookmarks_fts MATCH $match AND ${where}
     ORDER BY bm25 LIMIT $pool`).all({
-    ...params, $match: toFtsQuery(query), $pool: Math.max(limit * 5, 200)
+    ...params, $match: toFtsQuery(query, options), $pool: Math.max(limit * 5, 200)
   }) as any[];
 
   const now = Date.now();
@@ -251,9 +257,10 @@ export function similarToBookmark(db: Database, id: string, f: Filters, limit: n
 }
 
 // Reciprocal rank fusion: each list adds 1 / (60 + rank) for the bookmarks it ranks.
+// The keyword list matches any term: ANDing every word of a question usually matches nothing.
 export function hybridSearch(db: Database, query: string, queryVec: Float32Array, f: Filters, limit: number): Result[] {
   const fused = new Map<string, Result>();
-  for (const list of [keywordSearch(db, query, f, HYBRID_POOL), semanticSearch(db, queryVec, f, HYBRID_POOL)]) {
+  for (const list of [keywordSearch(db, query, f, HYBRID_POOL, { anyTerm: true }), semanticSearch(db, queryVec, f, HYBRID_POOL)]) {
     list.forEach((result, index) => {
       const entry = fused.get(result.id) ?? { ...result, score: 0 };
       entry.score += 1 / (RRF_K + index + 1);

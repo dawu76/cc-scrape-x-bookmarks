@@ -364,12 +364,14 @@ use the search database from Step 10. **Never read
 # Keyword search with filters. Terms are ANDed; "a phrase", word*; -word, -"a phrase" and -word* exclude
 bun search-bookmarks.ts "capex -crypto" --since 2026-01-01 --min-likes 500 --limit 50 --json
 
-# Search by meaning (embeds the query with llm)
+# Search by meaning. Embedding a new query takes about 6s while llm loads the
+# model; a repeated query (e.g. with other filters) is cached in data/query-cache.db
 bun search-bookmarks.ts --semantic "europe energy crisis" --limit 50 --json
 
 # Keyword + meaning together, then rescored by a cross-encoder (slower, a few
-# seconds per search; use when result quality matters more than speed)
-bun search-bookmarks.ts --hybrid "AI capex bubble" --rerank --limit 20 --json
+# seconds per search; use when result quality matters more than speed). The
+# keyword half matches any of the words, so a plain-language question works
+bun search-bookmarks.ts --hybrid "is the AI capex bubble going to burst" --rerank --limit 20 --json
 
 # Bookmarks per month by approximate bookmark date
 sqlite3 data/bookmarks.db "select substr(captured_at, 1, 7) m, count(*) from bookmarks group by m order by m"

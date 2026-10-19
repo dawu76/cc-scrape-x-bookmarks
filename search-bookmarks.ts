@@ -2,11 +2,12 @@
 // Searches the bookmark databases: keyword (default), --semantic, --hybrid, or
 // --like <id>, optionally reranked with --rerank. With no query it lists bookmarks matching the filters, newest first.
 // Run `bun search-bookmarks.ts --help` for options.
+import { Database } from 'bun:sqlite';
 import { existsSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { parseArgs } from 'util';
 import {
-  type Filters, type Result, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
+  type Filters, type Result, decodeVector, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
   listTopics, openDatabases, queryText, semanticSearch, similarToBookmark
 } from './bookmark-query.ts';
 
@@ -34,6 +35,35 @@ export function embedQuery(text: string, model: string): Float32Array {
     throw new Error(`llm embed failed: ${lines[lines.length - 1] ?? `exit code ${proc.exitCode}`}`);
   }
   return new Float32Array(JSON.parse(proc.stdout.toString()));
+}
+
+// llm loads the model on every call, which takes seconds, so query vectors are
+// cached by model and query text. A cache that can't be opened or written is skipped.
+export function cachedQueryVector(cachePath: string, text: string, model: string): Float32Array {
+  let cache: Database | undefined;
+  try {
+    cache = new Database(cachePath, { create: true });
+    cache.run(`CREATE TABLE IF NOT EXISTS query_vectors (model TEXT NOT NULL, query TEXT NOT NULL,
+      vector BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (model, query))`);
+  } catch (error) {
+    console.error(`⚠️  Query cache ${cachePath} unavailable: ${(error as Error).message}`);
+    cache?.close();
+    cache = undefined;
+  }
+  try {
+    const hit = cache?.query('SELECT vector FROM query_vectors WHERE model = ? AND query = ?').get(model, text) as any;
+    if (hit) return decodeVector(hit.vector);
+    const vector = embedQuery(text, model);
+    try {
+      cache?.run('INSERT OR REPLACE INTO query_vectors VALUES (?, ?, ?, ?)',
+        [model, text, new Uint8Array(vector.buffer), new Date().toISOString()]);
+    } catch (error) {
+      console.error(`⚠️  Could not save to query cache ${cachePath}: ${(error as Error).message}`);
+    }
+    return vector;
+  } finally {
+    cache?.close();
+  }
 }
 
 // --rerank rescores this many candidates, so it can promote results the base search ranked lower
@@ -152,7 +182,8 @@ function main() {
       results = similarToBookmark(db, o.like, filters, pool);
     } else {
       if (!query) throw new Error(`--${o.semantic ? 'semantic' : 'hybrid'} needs a search query`);
-      const vector = embedQuery(query, status.model);
+      const cachePath = join(dirname(o['embeddings-db']!), 'query-cache.db');
+      const vector = cachedQueryVector(cachePath, query, status.model);
       results = o.semantic
         ? semanticSearch(db, vector, filters, pool)
         : hybridSearch(db, query, vector, filters, pool);

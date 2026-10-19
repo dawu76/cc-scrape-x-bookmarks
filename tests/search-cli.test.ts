@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { queryText } from "../bookmark-query.ts";
 import {
@@ -83,6 +83,35 @@ test("--hybrid combines keyword and semantic results", () => {
   const { paths, fakeLlm, argsFile } = setup();
   const result = run(["nvidia", "--hybrid", "--json", ...paths], { LLM_BIN: fakeLlm, ARGS_FILE: argsFile });
   expect(jsonLines(result.stdout)[0].id).toBe("1");
+});
+
+// A fake llm that appends one line per call, so a test can count calls
+function countingLlm(dir: string) {
+  const bin = join(dir, "counting-llm.sh");
+  const callsFile = join(dir, "llm-calls.txt");
+  writeFileSync(bin, `#!/bin/sh\necho call >> "${callsFile}"\necho '[1,0,0]'\n`);
+  chmodSync(bin, 0o755);
+  const calls = () => existsSync(callsFile) ? readFileSync(callsFile, "utf8").trim().split("\n").length : 0;
+  return { bin, calls };
+}
+
+test("a repeated query reuses the cached embedding", () => {
+  const { dir, paths } = setup();
+  const llm = countingLlm(dir);
+  const first = run(["rate cuts", "--semantic", "--json", ...paths], { LLM_BIN: llm.bin });
+  const second = run(["rate cuts", "--semantic", "--since", "2026-01-01", "--json", ...paths], { LLM_BIN: llm.bin });
+  expect(second.code).toBe(0);
+  expect(llm.calls()).toBe(1);
+  expect(jsonLines(second.stdout)[0].id).toBe(jsonLines(first.stdout)[0].id);
+  expect(existsSync(join(dir, "query-cache.db"))).toBe(true);
+});
+
+test("a different query calls llm again", () => {
+  const { dir, paths } = setup();
+  const llm = countingLlm(dir);
+  run(["rate cuts", "--semantic", ...paths], { LLM_BIN: llm.bin });
+  run(["nvidia", "--hybrid", ...paths], { LLM_BIN: llm.bin });
+  expect(llm.calls()).toBe(2);
 });
 
 test("warns about bookmarks without embeddings", () => {
