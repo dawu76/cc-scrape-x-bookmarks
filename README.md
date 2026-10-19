@@ -130,6 +130,9 @@ bun search-bookmarks.ts --list-topics
 
 Or browse with Datasette: `./view-db.sh` (port 8081).
 
+For every search mode, option and output field, with common tasks and SQL
+examples, see [docs/searching.md](docs/searching.md).
+
 How the search works and why it's built that way (storage, keyword ranking,
 passages, semantic and hybrid search, reranking, topics, tuning knobs):
 [docs/search-internals.md](docs/search-internals.md).
