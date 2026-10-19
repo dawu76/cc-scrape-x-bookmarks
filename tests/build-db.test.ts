@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { buildDatabase, extractTickers } from "../build-db.ts";
+import { buildDatabase, extractTickers, PASSAGE_CHARS, splitPassages } from "../build-db.ts";
 
 function bookmark(id: string, ts: string, extra: object = {}) {
   return {
@@ -99,6 +99,46 @@ test("decodes the HTML entities X escapes in tweet text", () => {
   expect(query(db, "SELECT text, quoted_text FROM bookmarks")).toEqual([
     { text: "AT&T <3 $T > &lt;", quoted_text: "Q&A" }
   ]);
+});
+
+const LONG = Array.from({ length: 600 }, (_, i) => `word${i}`).join(" "); // about 5,000 chars
+
+test("splitPassages keeps short content whole", () => {
+  expect(splitPassages("short text")).toEqual(["short text"]);
+});
+
+test("splitPassages splits long content at spaces, with overlap", () => {
+  const passages = splitPassages(LONG);
+  expect(passages.length).toBeGreaterThan(3);
+  for (const p of passages) {
+    expect(p.length).toBeLessThanOrEqual(PASSAGE_CHARS);
+    expect(p.split(" ").every(w => /^word\d+$/.test(w))).toBe(true);
+  }
+  expect(new Set(passages.flatMap(p => p.split(" ")))).toEqual(new Set(LONG.split(" ")));
+  for (let i = 1; i < passages.length; i++) {
+    expect(passages[i - 1].split(" ")).toContain(passages[i].split(" ")[0]);
+  }
+});
+
+test("splitPassages cuts a run with no spaces", () => {
+  const passages = splitPassages("x".repeat(3000));
+  expect(passages.length).toBeGreaterThan(1);
+  expect(passages.every(p => p.length <= PASSAGE_CHARS && p.length > 0)).toBe(true);
+});
+
+test("passages: short bookmarks keep their ID, long ones get #2, #3...", () => {
+  const ts = "2026-01-01T00:00:00.000Z";
+  const { input, db, media } = setup([
+    bookmark("1", ts, { isQuoteTweet: true, quotedTweet: { id: "9", username: "q", text: "Q&amp;A" } }),
+    bookmark("2", ts, { text: LONG })
+  ]);
+  buildDatabase(input, db, media);
+  const rows = query(db, "SELECT passage_id, bookmark_id, seq, content FROM passages ORDER BY bookmark_id, seq");
+  // Same content embed-bookmarks.sh embedded before passages, so existing embeddings stay valid
+  expect(rows[0]).toEqual({ passage_id: "1", bookmark_id: "1", seq: 1, content: "t1\n\nQ&A" });
+  const long = rows.filter(r => r.bookmark_id === "2");
+  expect(long.map(r => r.passage_id)).toEqual(splitPassages(LONG).map((_, i) => i === 0 ? "2" : `2#${i + 1}`));
+  expect(long.map(r => r.content)).toEqual(splitPassages(LONG));
 });
 
 test("tickers table holds one row per bookmark and ticker", () => {

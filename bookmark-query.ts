@@ -193,6 +193,9 @@ function collection(db: Database): { id: number; model: string } {
   // A file that llm never wrote to has no tables
   const tables = db.query("SELECT count(*) AS n FROM emb.sqlite_master WHERE name IN ('collections', 'embeddings')").get() as any;
   if (tables.n < 2) throw new Error(NO_EMBEDDINGS);
+  if (!db.query("SELECT 1 FROM main.sqlite_master WHERE name = 'passages'").get()) {
+    throw new Error('bookmarks.db has no passages table. Run: bun build-db.ts');
+  }
   const row = db.query('SELECT id, model FROM emb.collections WHERE name = ?').get(COLLECTION) as any;
   if (!row) throw new Error(NO_EMBEDDINGS);
   return row;
@@ -219,32 +222,42 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 
 export function embeddingStatus(db: Database): { model: string; embedded: number; missing: number } {
   const { id, model } = collection(db);
-  const row = db.query(`SELECT
-      count(e.id) AS embedded,
-      count(*) - count(e.id) AS missing
-    FROM bookmarks b LEFT JOIN emb.embeddings e ON e.id = b.id AND e.collection_id = ?`).get(id) as any;
-  return { model, embedded: row.embedded, missing: row.missing };
+  // A bookmark counts as missing if any of its passages has no embedding
+  const row = db.query(`SELECT count(*) AS total, coalesce(sum(missing > 0), 0) AS missing FROM (
+      SELECT p.bookmark_id, sum(e.id IS NULL) AS missing
+      FROM passages p LEFT JOIN emb.embeddings e ON e.id = p.passage_id AND e.collection_id = ?
+      GROUP BY p.bookmark_id)`).get(id) as any;
+  return { model, embedded: row.total - row.missing, missing: row.missing };
 }
 
-// Exact search: scores every filtered bookmark. At 35k vectors this takes tens of ms.
+// Exact search: scores every passage of every filtered bookmark, about 39k
+// vectors in tens of ms. A bookmark scores as its best passage.
 function nearest(db: Database, queryVec: Float32Array, f: Filters, limit: number, excludeId?: string): Result[] {
   const { id } = collection(db);
   checkFilters(db, f);
   const { where, params } = filterSql(f);
   const rows = db.query(`SELECT ${COLUMNS}, e.embedding
-    FROM bookmarks b JOIN emb.embeddings e ON e.id = b.id AND e.collection_id = $collection
+    FROM passages p
+    JOIN emb.embeddings e ON e.id = p.passage_id AND e.collection_id = $collection
+    JOIN bookmarks b ON b.id = p.bookmark_id
     WHERE ${where}`).all({ ...params, $collection: id }) as any[];
-  return rows
-    .filter(row => row.id !== excludeId)
-    .map(row => toResult(row, cosineSimilarity(decodeVector(row.embedding), queryVec)))
+  const best = new Map<string, { row: any; score: number }>();
+  for (const row of rows) {
+    if (row.id === excludeId) continue;
+    const score = cosineSimilarity(decodeVector(row.embedding), queryVec);
+    if (score > (best.get(row.id)?.score ?? -Infinity)) best.set(row.id, { row, score });
+  }
+  return [...best.values()]
     .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(({ row, score }) => toResult(row, score));
 }
 
 export function semanticSearch(db: Database, queryVec: Float32Array, f: Filters, limit: number): Result[] {
   return nearest(db, queryVec, f, limit);
 }
 
+// Uses the bookmark's first passage, which is the whole bookmark unless it is long
 export function similarToBookmark(db: Database, id: string, f: Filters, limit: number): Result[] {
   const { id: collectionId } = collection(db);
   const row = db.query('SELECT embedding FROM emb.embeddings WHERE collection_id = ? AND id = ?')
@@ -289,4 +302,32 @@ export function listTopics(db: Database): { topicId: number; label: string; size
   const rows = db.query(`SELECT topic_id, label, size, terms FROM topics.topics
     ORDER BY topic_id = -1, size DESC, topic_id`).all() as any[];
   return rows.map(r => ({ topicId: r.topic_id, label: r.label, size: r.size, terms: JSON.parse(r.terms) }));
+}
+
+// Fills empty periods between the first and last so a trend has no silent gaps
+function nextPeriod(period: string): string {
+  if (period.length === 4) return String(Number(period) + 1);
+  const [year, month] = period.split('-').map(Number);
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+
+// Matching bookmarks per month or year of the tweet date. Counts by captured_at
+// would be misleading: the first scrape stamped most of the collection 2025-10.
+export function countBy(db: Database, query: string, f: Filters, period: 'month' | 'year'): { period: string; count: number }[] {
+  checkFilters(db, f);
+  const { where, params } = filterSql(f);
+  const from = query
+    ? 'bookmarks_fts JOIN bookmarks b ON b.rowid = bookmarks_fts.rowid WHERE bookmarks_fts MATCH $match AND'
+    : 'bookmarks b WHERE';
+  const rows = db.query(`SELECT substr(b.created_at, 1, ${period === 'month' ? 7 : 4}) AS period, count(*) AS count
+    FROM ${from} ${where} GROUP BY period ORDER BY period`)
+    .all(query ? { ...params, $match: toFtsQuery(query) } : params) as { period: string; count: number }[];
+  const counts = new Map(rows.filter(r => /^\d{4}(-\d{2})?$/.test(r.period)).map(r => [r.period, r.count]));
+  const periods = [...counts.keys()];
+  if (periods.length === 0) return [];
+  const result = [];
+  for (let p = periods[0]; p <= periods[periods.length - 1]; p = nextPeriod(p)) {
+    result.push({ period: p, count: counts.get(p) ?? 0 });
+  }
+  return result;
 }

@@ -324,16 +324,19 @@ truth; these files are derived from it and can be deleted and rebuilt.
 bun build-db.ts
 # ✅ Wrote <N> bookmarks (<N> media, <N> ticker mentions) to ./data/bookmarks.db
 ./embed-bookmarks.sh
-# ✅ Embeddings: <N> in ./data/embeddings.db
+# ✅ Embeddings: <N> passages in ./data/embeddings.db
 ```
 
 - `build-db.ts` rebuilds `data/bookmarks.db` from scratch in about a second:
-  flat columns, media, a `tickers` table and an FTS5 index. It writes to a
+  flat columns, media, a `tickers` table, an FTS5 index and `passages`
+  (bookmarks over 1,200 characters split into overlapping pieces, since the
+  embedding model reads only about 512 tokens). It writes to a
   `.tmp` file and renames it, so a failed build leaves the old file working.
-- `embed-bookmarks.sh` embeds bookmarks with `llm` and
+- `embed-bookmarks.sh` embeds passages with `llm` and
   `BAAI/bge-small-en-v1.5` into `data/embeddings.db`. The first run takes
   about 4 minutes on Apple silicon; later runs take about 15 seconds and
-  only embed new bookmarks. It needs `llm` once:
+  only embed new or changed passages. Semantic search scores a bookmark by
+  its best passage. It needs `llm` once:
   `uv tool install --python 3.13 llm --with llm-sentence-transformers`.
   Embeddings live in their own file so rebuilding `bookmarks.db` never
   discards them.
@@ -373,8 +376,8 @@ bun search-bookmarks.ts --semantic "europe energy crisis" --limit 50 --json
 # keyword half matches any of the words, so a plain-language question works
 bun search-bookmarks.ts --hybrid "is the AI capex bubble going to burst" --rerank --limit 20 --json
 
-# Bookmarks per month by approximate bookmark date
-sqlite3 data/bookmarks.db "select substr(captured_at, 1, 7) m, count(*) from bookmarks group by m order by m"
+# Matching bookmarks per month (or year) of the tweet date, with any filters
+bun search-bookmarks.ts "capex" --count-by month --since 2026-01-01
 ```
 
 - Other filters: `--from user`, `--until`, `--saved-since`/`--saved-until`
@@ -385,8 +388,10 @@ sqlite3 data/bookmarks.db "select substr(captured_at, 1, 7) m, count(*) from boo
   those. Narrow with filters instead of raising the limit.
 - Topics: `bun search-bookmarks.ts --list-topics`, then
   `bun search-bookmarks.ts --topic <N> --json --limit 100`.
-- For counts and aggregates, query `data/bookmarks.db` with `sqlite3`.
-  Tables: `bookmarks`, `media`, `tickers`, `bookmarks_fts`; `data/topics.db`
+- Don't count by `captured_at`: the first scrape stamped about 28,000
+  bookmarks 2025-10, so it shows when bookmarks were scraped, not saved.
+- For other counts and aggregates, query `data/bookmarks.db` with `sqlite3`.
+  Tables: `bookmarks`, `media`, `tickers`, `bookmarks_fts`, `passages`; `data/topics.db`
   has `topics`, `bookmark_topics` and `topic_months`.
 
 ## 📊 What You Get

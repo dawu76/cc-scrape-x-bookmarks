@@ -7,7 +7,7 @@ import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { parseArgs } from 'util';
 import {
-  type Filters, type Result, decodeVector, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
+  type Filters, type Result, countBy, decodeVector, embeddingStatus, hybridSearch, keywordSearch, listBookmarks,
   listTopics, openDatabases, queryText, semanticSearch, similarToBookmark
 } from './bookmark-query.ts';
 
@@ -16,6 +16,7 @@ const USAGE = `Usage: bun search-bookmarks.ts [query] [--semantic | --hybrid | -
   [--saved-since YYYY-MM-DD] [--saved-until YYYY-MM-DD]
   [--min-likes N] [--min-views N] [--ticker T] [--media photo|video|any]
   [--quotes] [--topic N] [--rerank] [--limit 20] [--json]
+  bun search-bookmarks.ts [query] [filters] --count-by month|year   (matches per tweet month or year)
   bun search-bookmarks.ts --list-topics
 Write negative numbers with =, e.g. --topic=-1 for bookmarks that fit no topic.
   [--db ./data/bookmarks.db] [--embeddings-db ./data/embeddings.db] [--topics-db ./data/topics.db]`;
@@ -138,6 +139,7 @@ function main() {
       'min-likes': { type: 'string' }, 'min-views': { type: 'string' },
       ticker: { type: 'string' }, media: { type: 'string' }, quotes: { type: 'boolean' },
       rerank: { type: 'boolean' }, topic: { type: 'string' }, 'list-topics': { type: 'boolean' },
+      'count-by': { type: 'string' },
       limit: { type: 'string', default: '20' }, json: { type: 'boolean' },
       db: { type: 'string', default: './data/bookmarks.db' },
       'embeddings-db': { type: 'string', default: './data/embeddings.db' },
@@ -150,6 +152,13 @@ function main() {
   }
   if (o.media && !['photo', 'video', 'any'].includes(o.media)) {
     throw new Error(`--media must be photo, video or any, got "${o.media}"`);
+  }
+  const countPeriod = o['count-by'];
+  if (countPeriod !== undefined && countPeriod !== 'month' && countPeriod !== 'year') {
+    throw new Error(`--count-by must be month or year, got "${countPeriod}"`);
+  }
+  if (countPeriod && (o.semantic || o.hybrid || o.like || o.rerank)) {
+    throw new Error('--count-by works with keyword search or filters only');
   }
   if (!existsSync(o.db!)) throw new Error(`${o.db} not found. Run: bun build-db.ts`);
 
@@ -169,6 +178,18 @@ function main() {
 
   if (o['list-topics']) {
     for (const t of listTopics(db)) console.log(`${t.topicId}  ${t.size}  ${t.terms.join(', ')}`.trimEnd());
+    return;
+  }
+
+  if (countPeriod) {
+    const counts = countBy(db, query, filters, countPeriod);
+    const max = Math.max(1, ...counts.map(c => c.count));
+    const width = String(max).length;
+    for (const { period, count } of counts) {
+      console.log(o.json
+        ? JSON.stringify({ period, count })
+        : `${period}  ${String(count).padStart(width)}  ${'█'.repeat(Math.round((count / max) * 40))}`.trimEnd());
+    }
     return;
   }
 

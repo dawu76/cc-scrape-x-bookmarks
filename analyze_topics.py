@@ -54,7 +54,9 @@ def load_inputs(bookmarks_db: str, embeddings_db: str, collection: str = "bookma
     db.close()
 
     ids = [str(r[0]) for r in rows]
-    # Same text that embed-bookmarks.sh embeds
+    # A bookmark's first passage has the bookmark's ID, so the join above uses
+    # it; for the few long bookmarks that is their first 1,200 characters.
+    # docs keep the full text, which only picks topic terms.
     docs = [r[1] + (f"\n\n{r[2]}" if r[2] else "") for r in rows]
     # llm stores vectors as little-endian float32
     embeddings = np.array([np.frombuffer(r[4], dtype="<f4") for r in rows], dtype=np.float32)

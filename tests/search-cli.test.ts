@@ -252,3 +252,29 @@ test("dates must be YYYY-MM-DD", () => {
     expect(result.stderr).toContain(`${flag} needs a date like 2026-01-31`);
   }
 });
+
+// FIXTURE tweet months: 3 → 2026-01, 4 → 2026-02, 1 → 2026-03, 2 → 2026-04, 5 → 2026-05
+test("--count-by month counts matches per month and fills empty months", () => {
+  const { paths } = setup();
+  const result = run(["nvidia OR semi*", "--count-by", "month", ...paths]);
+  expect(result.code).toBe(0);
+  expect(result.stdout.trim().split("\n").map(line => line.split(/\s+/).slice(0, 2).join(" "))).toEqual([
+    "2026-01 1", "2026-02 0", "2026-03 1", "2026-04 1"
+  ]);
+});
+
+test("--count-by applies filters and prints JSON", () => {
+  const { paths } = setup();
+  const result = run(["--count-by", "year", "--from", "alice", "--json", ...paths]);
+  expect(jsonLines(result.stdout)).toEqual([{ period: "2026", count: 2 }]);
+});
+
+test("--count-by rejects other modes and values", () => {
+  const { paths } = setup();
+  const semantic = run(["x", "--semantic", "--count-by", "month", ...paths]);
+  expect(semantic.code).toBe(1);
+  expect(semantic.stderr).toContain("--count-by works with keyword search or filters only");
+  const bad = run(["--count-by", "week", ...paths]);
+  expect(bad.code).toBe(1);
+  expect(bad.stderr).toContain('--count-by must be month or year, got "week"');
+});

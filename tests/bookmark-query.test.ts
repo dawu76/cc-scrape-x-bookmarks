@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "path";
-import { buildFixture, createEmbeddingsDb } from "./db-fixtures.ts";
+import { bookmark, buildFixture, createEmbeddingsDb, FIXTURE } from "./db-fixtures.ts";
 import {
   toFtsQuery, rankScore, keywordSearch, listBookmarks, openDatabases, decodeVector, cosineSimilarity,
   embeddingStatus, semanticSearch, similarToBookmark, hybridSearch, listTopics
@@ -171,6 +171,31 @@ describe("semantic", () => {
     return openDatabases({ db: dbPath, embeddingsDb });
   }
   const vec = (v: number[]) => new Float32Array(v);
+
+  // Bookmark 6 is long. Its first passage points away from [0,1,0]; its second points at it.
+  function openWithLongBookmark() {
+    const long = Array.from({ length: 600 }, (_, i) => `word${i}`).join(" ");
+    const { dir, dbPath } = buildFixture([...FIXTURE,
+      bookmark("6", "erin", long, "2026-06-01T00:00:00.000Z", "2026-06-02T00:00:00.000Z")]);
+    const embeddingsDb = createEmbeddingsDb(join(dir, "embeddings.db"), FIXTURE_MODEL,
+      { ...FIXTURE_VECTORS, "6": [0, 0, -1], "6#2": [0.1, 1, 0] });
+    return openDatabases({ db: dbPath, embeddingsDb });
+  }
+
+  test("semanticSearch scores a bookmark by its best passage, once", () => {
+    const results = semanticSearch(openWithLongBookmark(), vec([0, 1, 0]), {}, 10);
+    expect(results.slice(0, 2).map(r => r.id)).toEqual(["3", "6"]);
+    expect(results[1].score).toBeCloseTo(1 / Math.sqrt(1.01));
+    expect(results.filter(r => r.id === "6").length).toBe(1);
+  });
+
+  test("similarToBookmark leaves out every passage of the bookmark itself", () => {
+    expect(similarToBookmark(openWithLongBookmark(), "6", {}, 10).map(r => r.id)).not.toContain("6");
+  });
+
+  test("embeddingStatus counts bookmarks with any passage missing", () => {
+    expect(embeddingStatus(openWithLongBookmark()).missing).toBe(2);
+  });
 
   test("decodeVector copies from an unaligned blob", () => {
     const bytes = new Uint8Array(new Float32Array([0.5, -1, 2]).buffer);

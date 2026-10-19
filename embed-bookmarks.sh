@@ -1,7 +1,7 @@
 #!/bin/bash
-# Embeds bookmarks into data/embeddings.db with llm. Re-runs only embed
-# bookmarks whose text changed or is new: llm skips rows whose content hash
-# it already has. Embeddings live apart from bookmarks.db because that file
+# Embeds bookmark passages (see build-db.ts) into data/embeddings.db with llm.
+# Re-runs only embed passages whose text changed or is new: llm skips rows
+# whose content hash it already has. Embeddings live apart from bookmarks.db because that file
 # is rebuilt on every run.
 set -euo pipefail
 
@@ -15,6 +15,10 @@ if ! command -v llm >/dev/null 2>&1; then
 fi
 if [ ! -f "$BOOKMARKS_DB" ]; then
   echo "❌ $BOOKMARKS_DB not found. Run: bun build-db.ts" >&2
+  exit 1
+fi
+if [ -z "$(sqlite3 "$BOOKMARKS_DB" "select name from sqlite_master where name = 'passages'")" ]; then
+  echo "❌ $BOOKMARKS_DB has no passages table. Run: bun build-db.ts" >&2
   exit 1
 fi
 
@@ -35,7 +39,7 @@ fi
 
 llm embed-multi bookmarks -m "$MODEL" -d "$EMBEDDINGS_DB" \
   --attach bm "$BOOKMARKS_DB" --batch-size 64 \
-  --sql "select id, text || coalesce(char(10) || char(10) || quoted_text, '') as content from bm.bookmarks"
+  --sql "select passage_id as id, content from bm.passages"
 
 count=$(sqlite3 "$EMBEDDINGS_DB" "select count(*) from embeddings e join collections c on c.id = e.collection_id where c.name = 'bookmarks'")
-echo "✅ Embeddings: $count in $EMBEDDINGS_DB"
+echo "✅ Embeddings: $count passages in $EMBEDDINGS_DB"
