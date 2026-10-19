@@ -392,6 +392,8 @@ bun search-bookmarks.ts "capex" --count-by month --since 2026-01-01
   `bun search-bookmarks.ts --topic <N> --json --limit 100`.
 - Don't count by `captured_at`: the first scrape stamped about 28,000
   bookmarks 2025-10, so it shows when bookmarks were scraped, not saved.
+- How each search mode works, and the constants that tune it, is in
+  [docs/search-internals.md](docs/search-internals.md).
 - For other counts and aggregates, query `data/bookmarks.db` with `sqlite3`.
   Tables: `bookmarks`, `media`, `tickers`, `bookmarks_fts`, `passages`; `data/topics.db`
   has `topics`, `bookmark_topics` and `topic_months`.

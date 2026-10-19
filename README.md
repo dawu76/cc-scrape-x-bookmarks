@@ -130,6 +130,10 @@ bun search-bookmarks.ts --list-topics
 
 Or browse with Datasette: `./view-db.sh` (port 8081).
 
+How the search works and why it's built that way (storage, keyword ranking,
+passages, semantic and hybrid search, reranking, topics, tuning knobs):
+[docs/search-internals.md](docs/search-internals.md).
+
 Search by meaning uses the `BAAI/bge-base-en-v1.5` embedding model. For the
 alternatives, their measured cost and how to switch, see
 [docs/embedding-models.md](docs/embedding-models.md).
