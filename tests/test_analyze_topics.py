@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analyze_topics import clear_reassigned_probabilities, load_inputs, reassign_outliers, write_results  # noqa: E402
+from analyze_topics import clean_for_terms, clear_reassigned_probabilities, load_inputs, reassign_outliers, write_results  # noqa: E402
 
 BIG_ID = "2111615777241530540"
 
@@ -88,3 +88,13 @@ def test_reassigned_outliers_get_no_probability():
     before = [0, -1, -1, 1]
     after = [0, 0, -1, 1]
     assert clear_reassigned_probabilities([0.9, 0.0, 0.0, 0.7], before, after) == [0.9, None, 0.0, 0.7]
+
+
+def test_clean_for_terms_drops_handles_and_tco_links():
+    doc = "@dampedspring @BobEUnlimited_ agree, TGA drain https://t.co/PQ2Dn8x and http://t.co/a…"
+    assert clean_for_terms(doc) == "agree, TGA drain and"
+
+
+def test_clean_for_terms_keeps_emails_and_other_links():
+    doc = "mail me@example.com, read https://fred.stlouisfed.org/x"
+    assert clean_for_terms(doc) == doc

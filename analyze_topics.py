@@ -18,6 +18,7 @@ Usage: uv run analyze_topics.py [--min-topic-size 40]
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -81,6 +82,16 @@ def reassign_outliers(embeddings, topics, percentile: float = REASSIGN_PERCENTIL
     close = sims[np.arange(len(outliers)), best] >= threshold
     result[outliers[close]] = np.asarray(topic_ids)[best[close]]
     return result.tolist()
+
+
+# @handles and t.co links occur often inside one topic and almost nowhere else,
+# so c-TF-IDF ranks them as top terms. (?<!\w) keeps emails like me@example.com.
+NOISE = re.compile(r"(?<!\w)@\w+|https?://t\.co/\S*")
+
+
+def clean_for_terms(doc: str) -> str:
+    """Text used only to pick topic terms; clustering uses the stored embeddings."""
+    return " ".join(NOISE.sub(" ", doc).split())
 
 
 def clear_reassigned_probabilities(probs, before, after) -> list:
@@ -180,7 +191,7 @@ def main() -> None:
     ids, docs, embeddings, months = load_inputs(args.bookmarks_db, args.embeddings_db)
     if not ids:
         sys.exit("❌ No embedded bookmarks found. Run: ./embed-bookmarks.sh")
-    topics, probs, info = fit_topics(docs, embeddings, args.min_topic_size)
+    topics, probs, info = fit_topics([clean_for_terms(d) for d in docs], embeddings, args.min_topic_size)
     for topic in info.values():
         topic["representative_ids"] = [ids[i] for i in topic.pop("representative_indexes")]
 
