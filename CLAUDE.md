@@ -343,6 +343,8 @@ bun build-db.ts
 - To change the embedding model, delete `data/embeddings.db` and run
   `EMBED_MODEL=<model> ./embed-bookmarks.sh`. The script refuses to mix two
   models in one collection.
+  [docs/embedding-models.md](docs/embedding-models.md) has measured times for
+  each model size and a way to switch without breaking search during the run.
 
 Optional, when you want fresh topics:
 
@@ -552,7 +554,7 @@ sentinel, auto-scroll watchdog), `export-seed-ids.ts`, `combine-bookmarks.ts`
 (merging, backups, retention, cleanup), `download-media.ts` (against a local
 test server, never X), `build-db.ts`, `bookmark-query.ts` and
 `search-bookmarks.ts` (with a fake `llm` and reranker). `build-interceptor-loader.ts`,
-`embed-bookmarks.sh`, `view-db.sh` and the viewer have no tests. Run it after
+`embed-bookmarks.sh`, `view-db.sh`, `bench_embeddings.py` and the viewer have no tests. Run it after
 changing any script, then rebuild the loader (Step 3) before the next browser run.
 
 The Python scripts (`rerank.py`, `analyze_topics.py`) have their own tests:

@@ -130,6 +130,10 @@ bun search-bookmarks.ts --list-topics
 
 Or browse with Datasette: `./view-db.sh` (port 8081).
 
+Search by meaning uses the `BAAI/bge-base-en-v1.5` embedding model. For the
+alternatives, their measured cost and how to switch, see
+[docs/embedding-models.md](docs/embedding-models.md).
+
 ## 🔧 Troubleshooting
 
 ### "command not found: bun"
