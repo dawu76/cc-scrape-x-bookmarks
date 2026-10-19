@@ -333,9 +333,9 @@ bun build-db.ts
   embedding model reads only about 512 tokens). It writes to a
   `.tmp` file and renames it, so a failed build leaves the old file working.
 - `embed-bookmarks.sh` embeds passages with `llm` and
-  `BAAI/bge-small-en-v1.5` into `data/embeddings.db`. The first run takes
-  about 4 minutes on Apple silicon; later runs take about 15 seconds and
-  only embed new or changed passages. Semantic search scores a bookmark by
+  `BAAI/bge-base-en-v1.5` (768 dims) into `data/embeddings.db`. The first
+  run takes about 13 minutes on Apple silicon; later runs take under a
+  minute and only embed new or changed passages. Semantic search scores a bookmark by
   its best passage. It needs `llm` once:
   `uv tool install --python 3.13 llm --with llm-sentence-transformers`.
   Embeddings live in their own file so rebuilding `bookmarks.db` never
@@ -351,8 +351,8 @@ uv run analyze_topics.py
 # ✅ <K> topics, <N>% outliers, <N> bookmarks → ./data/topics.db (<N>s)
 ```
 
-This refits BERTopic on all embeddings in about 35 seconds (64 topics and 14%
-outliers on 2026-10-18; `--min-topic-size 25` gives about 110 finer topics).
+This refits BERTopic on all embeddings in about 40 seconds (73 topics and 13%
+outliers on 2026-10-19; `--min-topic-size 25` gives finer topics).
 Topic IDs change on every refit, so don't store them anywhere.
 
 To browse in Datasette (port 8081): `./view-db.sh`.

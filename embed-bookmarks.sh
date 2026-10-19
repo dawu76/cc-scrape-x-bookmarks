@@ -5,7 +5,7 @@
 # is rebuilt on every run.
 set -euo pipefail
 
-MODEL="${EMBED_MODEL:-sentence-transformers/BAAI/bge-small-en-v1.5}"
+MODEL="${EMBED_MODEL:-sentence-transformers/BAAI/bge-base-en-v1.5}"
 BOOKMARKS_DB="${BOOKMARKS_DB:-./data/bookmarks.db}"
 EMBEDDINGS_DB="${EMBEDDINGS_DB:-./data/embeddings.db}"
 

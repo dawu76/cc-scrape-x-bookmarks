@@ -69,7 +69,7 @@ export function decodeEntities(text: string): string {
   return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-// bge-small reads at most 512 tokens, about 1,800 characters of English and
+// The bge models read at most 512 tokens, about 1,800 characters of English and
 // fewer of numbers and tickers. 1,200 leaves room; the overlap keeps a sentence
 // cut at a boundary whole in one of the two passages.
 export const PASSAGE_CHARS = 1200;
