@@ -74,3 +74,41 @@ test("writes a completion sentinel when auto-scroll stops", async () => {
   await waitFor(() => stopReason);
   expect(sentinelReason).toBe(stopReason);
 });
+
+// Page whose height depends on how many scrolls have happened so far.
+function fakePage(heightAfterScrolls) {
+  const page = { scrolls: 0 };
+  globalThis.window = {
+    bookmarkInterceptor: {
+      shouldStopAutoScroll: () => false,
+      getBookmarkCount: () => 0,
+      matchedRequestCount: 0,
+      writeCompletionSentinel: () => true
+    },
+    scrollTo: () => { page.scrolls++; }
+  };
+  globalThis.document = {
+    body: { get scrollHeight() { return heightAfterScrolls(page.scrolls); } }
+  };
+  return page;
+}
+
+test("keeps scrolling when the page grows again after a slow load", async () => {
+  let stopReason = null;
+  // Nothing loads for 3 scrolls (sleep, network drop), the 4th loads more,
+  // and then the feed really ends.
+  const page = fakePage((scrolls) => (scrolls < 4 ? 100 : 200));
+  startAutoScroll({ startDelay: 1, scrollDelay: 1, stallLimit: 100, onStop: (r) => { stopReason = r; } });
+  await waitFor(() => stopReason);
+  expect(stopReason).toBe("Reached bottom of page.");
+  // 4 scrolls to get past the slow load, then 5 unchanged checks in a row
+  expect(page.scrolls).toBe(9);
+});
+
+test("reports the bottom of the page before the stall watchdog fires", async () => {
+  let stopReason = null;
+  fakePage(() => 100);
+  startAutoScroll({ startDelay: 1, scrollDelay: 1, onStop: (r) => { stopReason = r; } });
+  await waitFor(() => stopReason);
+  expect(stopReason).toBe("Reached bottom of page.");
+});

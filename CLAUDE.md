@@ -178,7 +178,7 @@ await mcp__playwright__browser_evaluate({
 });
 ```
 
-It stops automatically when: (a) 5 consecutive batches contain only existing bookmarks (incremental mode), (b) the bottom of the page is reached, (c) the max scroll limit is hit, or (d) **watchdog**: 10 scrolls pass with zero intercepted bookmark responses — which means the interceptor is broken and the run must be investigated, not retried blindly.
+It stops automatically when: (a) 5 consecutive batches contain only existing bookmarks (incremental mode), (b) the bottom of the page is reached (the page height stays the same for 5 scrolls in a row), (c) the max scroll limit is hit, or (d) **watchdog**: 10 scrolls pass with zero intercepted bookmark responses — which means the interceptor is broken and the run must be investigated, not retried blindly.
 
 ### Step 6: Monitor Auto-Extraction
 The system auto-scrolls and captures bookmarks. Monitor progress via console messages.
@@ -426,7 +426,7 @@ See Step 8 above — `BOOKMARK_FILES_DIR="/path/to/downloads" bun combine-bookma
 📜 Auto-scroll 1/10000 - Scrolled to: 8262
 [X-Bookmarks-GraphQL] Detected bookmark GraphQL request
 [X-Bookmarks-GraphQL] ✅ Captured 20 new bookmarks (0 already existed, total: 20)
-[X-Bookmarks-GraphQL] Downloaded 20 bookmarks to x-bookmarks-graphql-2025-10-15T04-56-07.json
+[X-Bookmarks-GraphQL] Downloaded 20 bookmarks to x-bookmarks-graphql-2025-10-15T04-56-07-00001.json
 📜 Auto-scroll 2/10000 - Scrolled to: 17792
 ```
 
@@ -509,7 +509,13 @@ cat "$BOOKMARK_FILES_DIR"/x-bookmarks-DONE-*.json 2>/dev/null | tail -1
 ```
 
 - `"reason": "All recent bookmarks already exist in your collection."` → clean incremental stop.
-- `"reason": "Reached bottom of page."` → clean full stop.
+- `"reason": "Reached bottom of page."` → clean stop for a full run. In an
+  incremental run it is suspect: the scroll should have ended on known
+  bookmarks. A network outage longer than 5 scrolls looks the same (a laptop
+  sleep caused this on 2026-12-22, when one unchanged scroll was enough). Do
+  not combine yet, or later runs will stop at the new bookmarks and never
+  reach the gap. Move the sentinel away and call `startAutoScroll()` again on
+  the same page.
 - `"reason": "Maximum scroll limit reached."` → stopped after 10,000 scrolls
   without reaching the bottom. The batch files are valid, but the feed was not
   fully read; start a run with `startAutoScroll({ maxScrolls: 20000 })`.

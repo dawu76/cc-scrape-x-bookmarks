@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime } from "bun:test";
 const { BookmarkGraphQLInterceptor } = require("../interceptor-no-autostart.js");
 const { makeBookmarkResponse } = require("./fixtures.js");
 
@@ -74,4 +74,23 @@ test("processResponseText buffers only genuinely-new bookmarks for the delta", (
 test("loadBookmarks method has been removed", () => {
   const i = new BookmarkGraphQLInterceptor();
   expect(i.loadBookmarks).toBeUndefined();
+});
+
+test("batches saved in the same second get different filenames that sort in save order", () => {
+  const i = new BookmarkGraphQLInterceptor();
+  const names = [];
+  i.downloadJSON = (data, filename) => { names.push(filename); return true; };
+
+  setSystemTime(new Date("2026-12-22T16:14:15.100Z"));
+  try {
+    for (let n = 0; n < 11; n++) {
+      i.downloadBookmarks({ total_bookmarks: 1, bookmarks: [{ id: String(n) }] });
+    }
+  } finally {
+    setSystemTime();
+  }
+
+  expect(new Set(names).size).toBe(11);
+  expect([...names].sort()).toEqual(names);
+  names.forEach((name) => expect(name).toMatch(/^x-bookmarks-graphql-2026-12-22T16-14-15.*\.json$/));
 });

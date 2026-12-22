@@ -15,6 +15,7 @@ class BookmarkGraphQLInterceptor {
     this.consecutiveExistingCount = 0; // consecutive batches where every bookmark already existed
     this.stopThreshold = 5; // stop after this many consecutive all-existing batches
     this.unsavedBookmarks = []; // delta buffer: new bookmarks not yet written to disk
+    this.batchNumber = 0; // makes batch filenames unique within one second
   }
 
   log(message, ...args) {
@@ -443,10 +444,13 @@ class BookmarkGraphQLInterceptor {
     }
   }
 
-  // Download the delta buffer as a timestamped batch file.
+  // Download the delta buffer as a timestamped batch file. The batch number
+  // keeps two saves in the same second from overwriting each other, and is
+  // zero-padded because the combine script reads files in name order.
   downloadBookmarks(exportData) {
     const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-');
-    const filename = `x-bookmarks-graphql-${timestamp}.json`;
+    const batch = String(++this.batchNumber).padStart(5, '0');
+    const filename = `x-bookmarks-graphql-${timestamp}-${batch}.json`;
     const ok = this.downloadJSON(exportData, filename);
     if (ok) this.log(`Downloaded ${exportData.total_bookmarks} bookmarks to ${filename}`);
     return ok;
@@ -538,12 +542,17 @@ function startAutoScroll(options = {}) {
   // Watchdog: if this many scrolls pass without a single intercepted bookmark
   // response, the interceptor is likely broken (e.g., X changed its API).
   const stallLimit = options.stallLimit || 10;
+  // Unchanged page heights in a row before we call it the bottom. One is not
+  // enough: a slow load, network drop or laptop sleep looks the same. Keep
+  // this below stallLimit, or the watchdog fires first at the real bottom.
+  const bottomLimit = options.bottomLimit || 5;
   const onStop = options.onStop || function () {};
 
   const interceptor = window.bookmarkInterceptor;
   let scrollCount = 0;
   let lastMatchedCount = interceptor.matchedRequestCount;
   let stalledScrolls = 0;
+  let unchangedHeights = 0;
   let stopped = false;
 
   function finish(reason) {
@@ -587,7 +596,12 @@ function startAutoScroll(options = {}) {
         return finish('All recent bookmarks already exist in your collection.');
       }
       if (document.body.scrollHeight === currentHeight) {
-        return finish('Reached bottom of page.');
+        unchangedHeights++;
+        if (unchangedHeights >= bottomLimit) {
+          return finish('Reached bottom of page.');
+        }
+      } else {
+        unchangedHeights = 0;
       }
       performScroll();
     }, scrollDelay);
